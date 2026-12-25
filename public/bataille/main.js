@@ -5,6 +5,8 @@
 import { api, session as auth, Live, registerServiceWorker } from '/shared/api.js';
 import { h, clear, toast } from '/shared/dom.js';
 import { Stickers } from '/shared/reactions.js';
+import { watchInvites } from '/shared/live.js';
+import { rematchBody } from '/shared/lobby.js';
 import { bataille as momentsOf } from '/shared/moments.js';
 import { shipCells, validateFleet, randomFleet, cellName } from './engine.js';
 
@@ -65,6 +67,7 @@ function boot() {
   registerServiceWorker();
   stickers = new Stickers(matchId);
   const live = new Live();
+  watchInvites(live, { matchId });
   app.live = live;
   live.on((ev) => {
     if (ev.type === 'status') {
@@ -116,9 +119,8 @@ function act(action) {
 const set = (patch) => (Object.assign(app, patch), render());
 
 async function rematch() {
-  const s = app.summary;
   try {
-    const m = await api('/api/matches', { method: 'POST', body: { game: s.game, opponent: s.opponent.id, options: s.options } });
+    const m = await api('/api/matches', { method: 'POST', body: rematchBody(app.summary) });
     location.href = `${m.path}?match=${m.id}`;
   } catch (e) {
     toast(e.message, 'error');

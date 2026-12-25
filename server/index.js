@@ -13,6 +13,7 @@ import { Matches, MatchError } from './matches.js';
 import { loadGames, describeGame } from './games/index.js';
 import { Push } from './push.js';
 import { Reactions } from './reactions.js';
+import { LiveRoom } from './live.js';
 import { BOTS, botInfo, ensureBotProfiles, BotRunner } from './bots.js';
 
 const MIME = {
@@ -34,7 +35,7 @@ const SECURITY_HEADERS = {
     "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'",
 };
 
-export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 'Jojo Arcade', publicDir, pushSubject, pushSend, botDelay = 1500 } = {}) {
+export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 'Jojo Arcade', publicDir, pushSubject, pushSend, botDelay = 1500, liveGrace, inviteTtl } = {}) {
   publicDir = resolve(publicDir ?? fileURLToPath(new URL('../public/', import.meta.url)));
   dataDir ??= fileURLToPath(new URL('../data/', import.meta.url));
   const store = new Store(dataDir);
@@ -185,6 +186,7 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
 
   // ------------------------------------------------------------------ WebSocket
   //   client -> { t: 'hello', token } | { t: 'watch', match } | { t: 'action', match, action, id }
+  //             | { t: 'visible', visible } | { t: 'live', match } | { t: 'answer', match, from, ok } (voir live.js)
   //   serveur -> { t: 'welcome', me } | { t: 'match', summary, view, events } | { t: 'matches' }
   //              | { t: 'presence', match, online } | { t: 'error', code, message, id }
 
@@ -193,12 +195,14 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
 
   const sendWs = (ws, msg) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg));
 
+  const room = new LiveRoom({ clients, matches, auth, push, send: sendWs, grace: liveGrace, ttl: inviteTtl });
+
   function pushMatch(ws, match, events) {
     sendWs(ws, { t: 'match', summary: matches.summary(match, ws.me.id), view: matches.view(match.id, ws.me.id), events });
   }
 
   /** Joueurs de la partie qui ont son écran ouvert en ce moment. */
-  const onlineIn = (match) => match.players.filter((id) => [...clients].some((c) => c.watching === match.id && c.me.id === id));
+  const onlineIn = (match) => match.players.filter((id) => [...clients].some((c) => c.watching === match.id && c.me.id === id && !c.hidden));
 
   function presence(matchId) {
     const match = matches.get(matchId);
@@ -209,6 +213,7 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
 
   matches.onChange((match, events, meta) => {
     notifyPlayers(match, meta);
+    if (match.status !== 'active') room.closeMatch(match.id);
     bots.check(match);
     for (const c of clients) {
       if (!c.me) continue;
@@ -273,11 +278,14 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
           ws.me = auth.authenticate(msg.token);
           if (!ws.me) return sendWs(ws, { t: 'error', code: 'auth', message: 'Session expirée : reconnectez-vous.' });
           clients.add(ws);
-          return sendWs(ws, { t: 'welcome', me: ws.me });
+          sendWs(ws, { t: 'welcome', me: ws.me });
+          return room.welcome(ws);
         }
         if (!ws.me) return sendWs(ws, { t: 'error', code: 'auth', message: 'Connectez-vous.' });
         if (msg.t === 'visible') {
           ws.hidden = !msg.visible; // appli en arrière-plan : les notifications reprennent
+          room.update(ws.me.id);
+          if (ws.watching) presence(ws.watching);
           return;
         }
         if (msg.t === 'watch') {
@@ -288,8 +296,16 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
           ws.watching = match.id;
           pushMatch(ws, match, [{ type: 'resync' }]);
           if (before && before !== match.id) presence(before);
+          room.update(ws.me.id);
+          room.arrived(match.id, ws.me.id);
           return presence(match.id);
         }
+        if (msg.t === 'live') {
+          const match = matches.get(String(msg.match));
+          if (!match?.players.includes(ws.me.id) || match.status !== 'active') throw new MatchError(409, 'over', 'Cette partie n’est plus en cours.');
+          return room.propose(match, ws.me.id);
+        }
+        if (msg.t === 'answer') return room.answer(String(msg.match), String(msg.from), ws.me.id, msg.ok === true);
         if (msg.t === 'action') {
           matches.act(String(msg.match), ws.me.id, msg.action);
           return;
@@ -303,6 +319,7 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
     ws.on('close', () => {
       clients.delete(ws);
       if (ws.watching) presence(ws.watching);
+      if (ws.me) room.update(ws.me.id);
     });
   });
 
@@ -322,6 +339,7 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
   bots.scanAll(); // parties contre un robot interrompues par un redémarrage
   const close = async () => {
     clearInterval(heartbeat);
+    room.close();
     bots.closed = true;
     for (const ws of wss.clients) ws.terminate();
     await new Promise((ok) => server.close(ok));

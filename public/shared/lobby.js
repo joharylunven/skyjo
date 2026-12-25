@@ -10,9 +10,9 @@ export const homeUrl = (matchId) => (matchId && !session.token ? `/?next=${encod
 export const joinNames = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} et ${names.at(-1)}` : names[0] ?? '');
 export const opponentNames = (summary) => joinNames((summary?.opponents ?? []).map((p) => p?.name ?? '?'));
 
-/** Corps de la requête « même partie, mêmes joueurs ». */
+/** Corps de la requête « même partie, mêmes joueurs ». Si l'autre a déjà relancé, le serveur renvoie sa partie. */
 export const rematchBody = (s) =>
-  s.seats > 2 ? { game: s.game, seats: s.seats, opponents: s.opponents.map((p) => p.id), options: s.options } : { game: s.game, opponent: s.opponent.id, options: s.options };
+  ({ game: s.game, options: s.options, rematchOf: s.id, ...(s.seats > 2 ? { seats: s.seats, opponents: s.opponents.map((p) => p.id) } : { opponent: s.opponent.id }) });
 
 async function share(url, text) {
   if (navigator.share) {

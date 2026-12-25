@@ -61,8 +61,9 @@ export class Matches {
   /**
    * Nouvelle partie. À 2 : `opponent`. À 3 : `seats: 3` et `opponents` (0 à 2 profils) ; s'il reste
    * des places libres, la partie attend dans un salon que quelqu'un la rejoigne avec le lien.
+   * `rematchOf` : partie que l'on rejoue ; si un autre joueur l'a déjà relancée, on le rejoint.
    */
-  create({ game: gameId, opponent, opponents, seats, options }, creatorId) {
+  create({ game: gameId, opponent, opponents, seats, options, rematchOf }, creatorId) {
     const game = this.games.get(gameId);
     if (!game) throw new MatchError(400, 'unknown_game', 'Jeu inconnu.');
     const ids = Array.isArray(opponents) ? opponents : [opponent];
@@ -72,6 +73,8 @@ export class Matches {
     if (others.some((p) => !p || p.id === creatorId) || new Set(ids).size !== ids.length || ids.length > size - 1 || (size === 2 && !ids.length))
       throw new MatchError(400, 'bad_opponent', 'Choisissez un adversaire.');
     if (others.some((p) => p.bot && p.game !== game.id)) throw new MatchError(400, 'bad_opponent', 'Ce robot ne joue pas à ce jeu.');
+    const previous = this._lastRematch(rematchOf, game.id, [creatorId, ...ids]);
+    if (previous && ['active', 'lobby'].includes(previous.status)) return previous;
     const clean = game.cleanOptions ? game.cleanOptions(options) : options ?? {};
     const match = {
       id: randomBytes(5).toString('hex'),
@@ -83,6 +86,7 @@ export class Matches {
       status: 'lobby',
       result: null,
       createdBy: creatorId,
+      ...(previous ? { rematchOf: previous.id } : {}),
       createdAt: Date.now(),
       updatedAt: Date.now(),
       rev: 0,
@@ -91,6 +95,17 @@ export class Matches {
     this.all.push(match);
     this._changed(match, [{ type: 'deal', round: 1 }], { actor: creatorId, awaitingBefore: [], created: true });
     return match;
+  }
+
+  /**
+   * Dernière partie de la suite de revanches qui passe par `id` (elle-même si personne ne l'a relancée) ;
+   * null si ce n'est pas une partie de ce jeu entre exactement ces joueurs.
+   */
+  _lastRematch(id, gameId, players) {
+    let m = typeof id === 'string' ? this.get(id) : null;
+    if (!m || m.game !== gameId || m.players.length !== players.length || !players.every((p) => m.players.includes(p))) return null;
+    for (let next = m; next; next = this.all.find((x) => x.rematchOf === m.id)) m = next;
+    return m;
   }
 
   /** Prend une place libre du salon ; la partie commence dès que tout le monde est là. */

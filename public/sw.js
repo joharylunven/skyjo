@@ -2,7 +2,7 @@
 // du serveur). Réseau d'abord pour toujours avoir la dernière version, cache en secours.
 // L'API et le WebSocket ne passent jamais par le cache.
 
-const VERSION = 'arcade-v13';
+const VERSION = 'arcade-v15';
 
 const PRECACHE = [
   '/',
@@ -43,6 +43,7 @@ const PRECACHE = [
   '/shared/api.js',
   '/shared/base.css',
   '/shared/dom.js',
+  '/shared/live.js',
   '/shared/lobby.js',
   '/shared/moments.js',
   '/shared/reactions.js',

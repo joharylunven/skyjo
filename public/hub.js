@@ -3,6 +3,7 @@
 import { api, session, Live, ApiError, registerServiceWorker, isIos, isStandalone, pushSupported, currentPush, enablePush, disablePush } from './shared/api.js';
 import { h, clear, toast } from './shared/dom.js';
 import { opponentNames, joinNames } from './shared/lobby.js';
+import { watchInvites } from './shared/live.js';
 
 const root = document.getElementById('app');
 
@@ -14,6 +15,8 @@ const state = {
   stats: { rivals: [], history: [] },
   sheet: null, // { type: 'pin', profile } | { type: 'create' } | { type: 'new', game } | { type: 'account' }
   busy: false,
+  online: new Map(), // profil -> { match, playing } : les autres, appli ouverte en ce moment
+  invited: new Set(), // parties que j'ai proposées en live, sans réponse pour l'instant
   push: 'unknown', // 'on' | 'off' | 'denied' | 'install' (iPhone : appli à installer d'abord) | 'unsupported'
 };
 
@@ -50,7 +53,20 @@ function startLive() {
   live.on((ev) => {
     if (ev.type === 'message' && ev.msg.t === 'matches') refresh();
     if (ev.type === 'status' && ev.status === 'open') refresh();
+    if (ev.type === 'status' && ev.status !== 'open') {
+      state.online.clear(); // sans connexion, on ne sait plus qui est là
+      state.invited.clear();
+      renderLive();
+    }
+    if (ev.type !== 'message') return;
+    const m = ev.msg;
+    if (m.t === 'online') state.online = new Map(m.players.map((p) => [p.id, p]));
+    else if (m.t === 'invited') state.invited.add(m.match);
+    else if (m.t === 'answer' || (m.t === 'invite-end' && m.from === state.me?.id)) state.invited.delete(m.match);
+    else return;
+    renderLive();
   });
+  watchInvites(live, { onAccepted: (url) => (location.href = url) });
 }
 
 /** État des notifications sur cet appareil ; un abonnement existant est rattaché au profil connecté. */
@@ -73,6 +89,8 @@ async function logout(callServer = true) {
   session.token = null;
   live?.close();
   live = null;
+  state.online.clear();
+  state.invited.clear();
   state.me = null;
   state.sheet = null;
   await loadHub().catch(() => {});
@@ -123,6 +141,8 @@ const openMatch = (m) => (location.href = `${m.path}?match=${m.id}`);
 // ---------------------------------------------------------------------------- écrans
 
 const avatar = (p, cls = '') => h(`span.avatar-badge${cls ? '.' + cls : ''}`, {}, p?.avatar ?? '🙂');
+/** Avatar avec sa pastille verte ; `data-live` permet de la mettre à jour sans tout redessiner. */
+const liveAvatar = (p) => h('span.live-avatar', { class: state.online.has(p.id) ? 'on' : '', dataset: { live: p.id } }, avatar(p));
 
 function loginScreen() {
   const profiles = state.hub.profiles;
@@ -189,12 +209,48 @@ function matchRow(m) {
   const waited = joinNames((m.awaiting ?? []).map((id) => m.players.find((p) => p?.id === id)?.name ?? '…'));
   const tag = m.status === 'lobby' ? h('span.tag', {}, 'En attente') : m.status !== 'active' ? null : m.yourTurn ? h('span.tag.go', {}, 'À toi !') : h('span.tag', {}, `À ${waited || (m.opponent?.name ?? '…')}`);
   const versus = m.status === 'lobby' && !m.opponents.length ? '' : `${m.coop ? 'avec' : 'contre'} ${opponentNames(m) || '?'} · `;
+  const here = m.opponents.filter((p) => state.online.has(p.id));
   return h(
-    'button.match',
-    { onClick: () => openMatch(m) },
-    h('span.game-chip', { style: { '--c': gameOf(m.game)?.color ?? '#888' } }, m.emoji ?? '🎲'),
-    h('span.match-text', {}, h('strong', {}, `${m.gameName}`), h('small', {}, `${versus}${m.label}`)),
-    tag,
+    'div.match-row',
+    { class: here.length ? 'live' : '' },
+    h(
+      'button.match',
+      { onClick: () => openMatch(m) },
+      h('span.game-chip', { style: { '--c': gameOf(m.game)?.color ?? '#888' } }, m.emoji ?? '🎲'),
+      h('span.match-text', {}, h('strong', {}, `${m.gameName}`), h('small', {}, `${versus}${m.label}`)),
+      tag,
+    ),
+    m.status === 'active' && here.length ? liveButton(m, here) : null,
+  );
+}
+
+/** Proposer cette partie en direct, ou rejoindre l'autre s'il y est déjà. */
+function liveButton(m, here) {
+  const names = joinNames(here.map((p) => p.name));
+  const there = here.filter((p) => state.online.get(p.id).match === m.id);
+  if (there.length) return h('button.live-go.there', { 'aria-label': `Rejoindre ${joinNames(there.map((p) => p.name))} : ${m.gameName}`, onClick: () => openMatch(m) }, h('span', {}, '▶'), 'Rejoindre');
+  if (state.invited.has(m.id)) return h('button.live-go', { disabled: true }, h('span', {}, '⏳'), 'Proposé');
+  return h('button.live-go', { 'aria-label': `Proposer à ${names} de jouer en live : ${m.gameName}`, onClick: () => proposeLive(m, names) }, h('span', {}, '⚡'), 'Live');
+}
+
+function proposeLive(m, names) {
+  if (!live?.send({ t: 'live', match: m.id })) return toast('Hors connexion : proposition non envoyée.', 'error');
+  toast(`Proposé à ${names} : on y va dès que c’est accepté.`);
+}
+
+/** Qui est là en ce moment. */
+function onlineSection() {
+  const here = state.hub.profiles.filter((p) => state.online.has(p.id));
+  if (!here.length) return null;
+  const doing = ({ match, playing }) => {
+    const shared = match && state.matches.find((m) => m.id === match);
+    return shared ? `sur votre partie · ${shared.gameName}` : playing ? 'en pleine partie' : 'sur l’accueil';
+  };
+  return h(
+    'section',
+    {},
+    h('h2.section-title', {}, 'En ligne'),
+    h('div.online', {}, here.map((p) => h('div.online-chip', {}, liveAvatar(p), h('span', {}, h('strong', {}, p.name), h('small', {}, doing(state.online.get(p.id))))))),
   );
 }
 
@@ -214,6 +270,7 @@ function homeScreen() {
     ),
     installHint(),
     pushCard(),
+    onlineSection(),
     h(
       'section',
       {},
@@ -473,7 +530,7 @@ function newMatchSheet(sheet) {
                   class: chosen(p) ? 'on' : '',
                   onClick: () => pick(p),
                 },
-                avatar(p),
+                p.bot ? avatar(p) : liveAvatar(p),
                 p.bot ? h('span.bot-name', {}, h('span', {}, p.name), h('small', {}, p.blurb)) : p.name,
               ),
             ),
@@ -543,6 +600,13 @@ function render() {
     return;
   }
   clear(root).append(...nodes);
+}
+
+/** Présence changée : on ne touche pas à une feuille ouverte (liste déroulante, saisie), sauf ses pastilles. */
+function renderLive() {
+  if (!state.hub || !state.me) return;
+  root.querySelector('main.home')?.replaceWith(homeScreen());
+  for (const el of root.querySelectorAll('.sheet [data-live]')) el.classList.toggle('on', state.online.has(el.dataset.live));
 }
 
 const LOGO = `<svg viewBox="0 0 100 100"><rect x="13" y="36" width="34" height="44" rx="5" fill="#5b8cff" transform="rotate(-17 30 58)"/><rect x="53" y="36" width="34" height="44" rx="5" fill="#f26b6b" transform="rotate(17 70 58)"/><rect x="33" y="30" width="34" height="44" rx="5" fill="#f3e04f"/></svg>`;

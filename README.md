@@ -156,6 +156,17 @@ Tête-à-tête, 3 boules chacun, partie en 13 (ou 7) points, sur quatre terrains
 - Contre un robot : **Mamie Soizic 👵**, pointeuse redoutable qui sait aussi tirer
   (`server/petanque-ai.js`).
 
+## En ligne et « on joue en live ? » ⚡
+
+L'accueil montre qui a l'appli ouverte à l'écran (section « En ligne », pastilles vertes). Sur chaque partie en
+cours dont l'adversaire est là, un bouton **⚡ Live** lui propose d'y jouer maintenant : une carte apparaît chez
+lui ou elle, même au milieu d'un autre jeu (« J'arrive ! » / « Plus tard »). Si c'est accepté, les deux se retrouvent
+dans la partie. Si l'autre y est déjà, le bouton devient **▶ Rejoindre**.
+
+- « En ligne » = appli visible ; 5 s de battement pour ne pas clignoter en changeant de page.
+- Une proposition expire au bout d'une minute. Si l'appli vient d'être fermée, elle part en notification.
+- Tout est en mémoire (`server/live.js`, `public/shared/live.js`), rien n'est enregistré.
+
 ## Notifications « à toi de jouer »
 
 Sur iPhone (iOS 16.4 ou plus), dans l'appli **ouverte depuis l'écran d'accueil** : carte « Être

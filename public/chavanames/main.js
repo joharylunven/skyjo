@@ -5,6 +5,7 @@ import { api, session as auth, Live, registerServiceWorker } from '/shared/api.j
 import { h, clear, toast } from '/shared/dom.js';
 import { lobbyScreen, homeUrl, joinNames, opponentNames, rematchBody } from '/shared/lobby.js';
 import { Stickers } from '/shared/reactions.js';
+import { watchInvites } from '/shared/live.js';
 import { chavanames as momentsOf } from '/shared/moments.js';
 import { clueError, COLS, GREEN, NEUTRAL, TRAP } from './engine.js';
 
@@ -45,6 +46,7 @@ function boot() {
   if (!auth.token || !matchId) return goHome();
   registerServiceWorker();
   const live = new Live();
+  watchInvites(live, { matchId });
   app.live = live;
   stickers = new Stickers(matchId);
   live.on((ev) => {

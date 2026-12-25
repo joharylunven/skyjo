@@ -326,6 +326,61 @@ ul.rules {
 .banner button {
   flex: none;
 }
+/* proposition « on joue en live ? » */
+.live-cards {
+  position: fixed;
+  top: calc(10px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(440px, calc(100% - 20px));
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.live-cards:empty {
+  display: none;
+}
+.live-card {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  border: 1px solid color-mix(in srgb, var(--ok) 55%, var(--line));
+  box-shadow: 0 12px 34px rgb(0 0 0 / 0.55);
+  animation: live-in 0.28s ease-out;
+}
+.live-card-emoji {
+  font-size: 1.8rem;
+}
+.live-card-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.live-card-text small {
+  color: var(--ink-dim);
+}
+.live-card-actions {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+@keyframes live-in {
+  from {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-card {
+    animation: none;
+  }
+}
 #toasts {
   position: fixed;
   bottom: calc(16px + var(--safe-bottom));

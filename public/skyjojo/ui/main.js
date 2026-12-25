@@ -7,6 +7,7 @@ import { initCards } from './cards.js';
 import { h, clear, toast } from './dom.js';
 import { lobbyScreen, homeUrl, opponentNames, rematchBody } from '../../shared/lobby.js';
 import { Stickers } from '../../shared/reactions.js';
+import { watchInvites } from '../../shared/live.js';
 import { skyjo as momentsOf } from '../../shared/moments.js';
 import { rulesDialog } from './screens.js';
 import { boardScreen, animate, addonActions } from './board.js';
@@ -44,6 +45,7 @@ async function boot() {
 
   stickers = new Stickers(matchId);
   const live = new Live();
+  watchInvites(live, { matchId });
   app.live = live;
   live.on((ev) => {
     if (ev.type === 'status') {

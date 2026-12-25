@@ -155,3 +155,31 @@ test('statistiques : les parties à 3 et en équipe ne faussent pas les face à 
   assert.deepEqual(groups.map((g) => [g.game, g.players, g.played, g.wins]).sort(), [['chavanames', 2, 1, 1], ['skyjojo', 3, 1, 0]]);
   assert.equal(history.length, 3);
 });
+
+test('« Rejouer » par plusieurs joueurs : une seule nouvelle partie', async () => {
+  const { rematchBody } = await import('../public/shared/lobby.js');
+  const summary = async (id, u) => (await call(`/api/matches/${id}`, u.token)).data;
+  const replay = async (id, u) => (await call('/api/matches', u.token, rematchBody(await summary(id, u)))).data.id;
+  for (const game of ['chavanames', 'skyjojo', 'bataille', 'petanque', 'minigolf']) {
+    const team = ['chavanames', 'skyjojo'].includes(game) ? users.slice(0, 3) : users.slice(0, 2);
+    const [a, ...others] = team;
+    const opponents = others.map((u) => u.id);
+    const first = (await call('/api/matches', a.token, { game, seats: team.length, opponents })).data.id;
+    const end = (id) => call(`/api/matches/${id}/abandon`, a.token, {});
+    await end(first);
+
+    const second = await Promise.all(team.map((u) => replay(first, u)));
+    assert.equal(new Set(second).size, 1, `${game} : tous dans la même partie`);
+    assert.notEqual(second[0], first);
+
+    // la revanche est finie, quelqu'un traîne encore sur l'écran de fin d'avant : toujours une seule partie
+    await end(second[0]);
+    const third = [await replay(first, others[0]), await replay(second[0], a)];
+    assert.equal(third[0], third[1], game);
+    assert.ok(!second.includes(third[0]));
+
+    // une partie lancée depuis l'accueil reste une nouvelle partie
+    const fresh = (await call('/api/matches', a.token, { game, seats: team.length, opponents })).data.id;
+    assert.notEqual(fresh, third[0]);
+  }
+});
