@@ -6,13 +6,14 @@ import bataille from './bataille.js';
 import minigolf from './minigolf.js';
 import petanque from './petanque.js';
 import chavanames from './chavanames.js';
+import gibrouille from './gibrouille.js';
 
-const MODULES = [skyjojo, bataille, minigolf, petanque, chavanames];
+const MODULES = [skyjojo, bataille, minigolf, petanque, chavanames, gibrouille];
 
-export async function loadGames() {
+export async function loadGames({ dataDir } = {}) {
   const games = new Map();
   for (const mod of MODULES) {
-    await mod.init?.();
+    await mod.init?.({ dataDir });
     games.set(mod.id, mod);
   }
   return games;

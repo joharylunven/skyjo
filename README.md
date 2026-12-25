@@ -1,7 +1,7 @@
 # Jojo Arcade
 
 Salle de jeux **à deux ou trois, à distance**, auto-hébergée sur un homelab. Jeux : **Skyjojo** (le jeu
-des 12 cartes, à 2 ou 3), **Chavanames** (indices en équipe, à 2 ou 3), **Sushi maritime** (la bataille navale aux sushis), le **Minigolf** malgache et la **Pétanque à
+des 12 cartes, à 2 ou 3), **Chavanames** (indices en équipe, à 2 ou 3), **Gibrouille** (dessins à deviner, à 2 ou 3), **Sushi maritime** (la bataille navale aux sushis), le **Minigolf** malgache et la **Pétanque à
 Quiberon**. Chacun l'installe sur son iPhone comme une appli, choisit son jeu dans le
 menu, et les scores, victoires et historiques sont conservés sur le serveur.
 
@@ -74,6 +74,20 @@ rôle, on donne un indice (un mot + un nombre) pour sa clé et les autres devine
   le même (la proposition de l'autre s'affiche sur la case).
 - L'indice est refusé s'il est sur la grille ou de la même famille. Pas besoin d'être connectés ensemble.
 - Moteur : `public/chavanames/engine.js`, mots : `public/chavanames/words.js`.
+
+## Gibrouille 🎨
+
+L'un dessine au doigt en 60 secondes, les autres devinent. À 2 ou 3, chacun son tour, sans être connectés ensemble.
+
+- Trois mots au choix (facile 10, moyen 15, tordu 20 points), un seul nouveau tirage par dessin.
+- Le dessin se **rejoue trait par trait** pour qui devine plus tard ; si les deux sont là, il se voit **en direct**.
+- Trouver rapporte moins avec le temps (−60 % en 90 s) et chaque indice coûte 20 %. L'auteur du dessin gagne les
+  points du mot (à 3 : la moitié par personne qui trouve). Fautes de frappe et mots partiels gérés.
+- À 3, un joueur en retard ne bloque pas les autres : il rattrape ses dessins.
+- Fin de partie : la galerie, avec les mauvaises réponses et l'envoi de l'image.
+- Moteur : `public/gibrouille/engine.js`. Direct : `server/ink.js`. Mots classiques : `server/games/gibrouille-mots.js`.
+- **Mots à vous** : `data/gibrouille/mots.json` (hors de Git), relu à chaque nouvelle partie. Format :
+  `{ "Thème 🏖️": { "1": ["Mot facile"], "2": ["Mot|autre réponse acceptée"], "3": ["Une expression tordue"] } }`
 
 ## Sushi maritime 🍣
 

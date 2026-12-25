@@ -17,7 +17,7 @@ export default {
   options: [                      // proposées au lancement (types : select, multi)
     { key: 'taille', label: 'Grille', type: 'select', default: 10, choices: [{ value: 8, label: '8 × 8' }, { value: 10, label: '10 × 10' }] },
   ],
-  async init() {},                // chargement éventuel (config…)
+  async init({ dataDir }) {},     // chargement éventuel (config…)
   cleanOptions(options) {},       // valide les options reçues du client, renvoie les options propres
   create({ players, options, seed }) {},   // players: [{ id, name }] -> état initial (JSON)
   act(state, action, playerId) {},         // -> { state, events } ou { error: { code, message } }
@@ -29,6 +29,7 @@ export default {
 Champs facultatifs : `maxPlayers: 3` (propose 2 ou 3 joueurs et le salon avec lien ; `create` reçoit
 alors 2 ou 3 `players`), `coop: true` (jeu en équipe ; `result: { coop: true, winners: [tous] ou [],
 scores: {}, summary }`).
+`ink(state, n)` et `canInk(state, playerId, n)` : dessins téléchargés à part et relayés en direct (Gibrouille).
 Côté page, un jeu à 3 affiche `lobbyScreen()` de `/shared/lobby.js` tant que `view` vaut `null`.
 
 Règles d'or :

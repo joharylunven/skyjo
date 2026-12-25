@@ -2,7 +2,7 @@
 // du serveur). Réseau d'abord pour toujours avoir la dernière version, cache en secours.
 // L'API et le WebSocket ne passent jamais par le cache.
 
-const VERSION = 'arcade-v15';
+const VERSION = 'arcade-v16';
 
 const PRECACHE = [
   '/',
@@ -16,6 +16,11 @@ const PRECACHE = [
   '/chavanames/main.js',
   '/chavanames/style.css',
   '/chavanames/words.js',
+  '/gibrouille/engine.js',
+  '/gibrouille/index.html',
+  '/gibrouille/main.js',
+  '/gibrouille/paper.js',
+  '/gibrouille/style.css',
   '/hub.css',
   '/hub.js',
   '/icons/apple-touch-icon.png',

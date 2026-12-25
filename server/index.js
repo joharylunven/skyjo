@@ -14,6 +14,7 @@ import { loadGames, describeGame } from './games/index.js';
 import { Push } from './push.js';
 import { Reactions } from './reactions.js';
 import { LiveRoom } from './live.js';
+import { InkRelay } from './ink.js';
 import { BOTS, botInfo, ensureBotProfiles, BotRunner } from './bots.js';
 
 const MIME = {
@@ -41,7 +42,7 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
   const store = new Store(dataDir);
   const reactions = new Reactions(dataDir);
   const auth = new Auth(store, { inviteCode });
-  const games = await loadGames();
+  const games = await loadGames({ dataDir });
   const matches = new Matches(store, auth, games);
   const push = new Push(store, { subject: pushSubject, send: pushSend });
   ensureBotProfiles(store);
@@ -111,6 +112,13 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
       const { id } = needMe();
       const m = matches.get(stickers[1]);
       return json(res, 200, { photos: m ? await reactions.forMatch(m, id) : [] });
+    }
+    const drawing = path.match(/^\/api\/matches\/([a-f0-9]+)\/ink\/(\d{1,2})$/);
+    if (drawing && method === 'GET') {
+      const { id } = needMe();
+      const m = matches.get(drawing[1]);
+      const strokes = m?.players.includes(id) && m.state ? games.get(m.game).ink?.(m.state, Number(drawing[2])) : null;
+      return strokes ? json(res, 200, { strokes }) : json(res, 404, { error: 'Dessin introuvable.' });
     }
     const sticker = path.match(/^\/api\/reactions\/([a-z0-9-]+)$/);
     if (sticker && method === 'GET') {
@@ -187,6 +195,7 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
   // ------------------------------------------------------------------ WebSocket
   //   client -> { t: 'hello', token } | { t: 'watch', match } | { t: 'action', match, action, id }
   //             | { t: 'visible', visible } | { t: 'live', match } | { t: 'answer', match, from, ok } (voir live.js)
+  //             | { t: 'ink', match, turn, ops } (dessin en direct, voir ink.js)
   //   serveur -> { t: 'welcome', me } | { t: 'match', summary, view, events } | { t: 'matches' }
   //              | { t: 'presence', match, online } | { t: 'error', code, message, id }
 
@@ -196,6 +205,8 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
   const sendWs = (ws, msg) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg));
 
   const room = new LiveRoom({ clients, matches, auth, push, send: sendWs, grace: liveGrace, ttl: inviteTtl });
+
+  const ink = new InkRelay({ clients, games, send: sendWs });
 
   function pushMatch(ws, match, events) {
     sendWs(ws, { t: 'match', summary: matches.summary(match, ws.me.id), view: matches.view(match.id, ws.me.id), events });
@@ -214,6 +225,7 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
   matches.onChange((match, events, meta) => {
     notifyPlayers(match, meta);
     if (match.status !== 'active') room.closeMatch(match.id);
+    ink.check(match);
     bots.check(match);
     for (const c of clients) {
       if (!c.me) continue;
@@ -295,6 +307,7 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
           const before = ws.watching;
           ws.watching = match.id;
           pushMatch(ws, match, [{ type: 'resync' }]);
+          ink.welcome(ws, match);
           if (before && before !== match.id) presence(before);
           room.update(ws.me.id);
           room.arrived(match.id, ws.me.id);
@@ -306,6 +319,11 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
           return room.propose(match, ws.me.id);
         }
         if (msg.t === 'answer') return room.answer(String(msg.match), String(msg.from), ws.me.id, msg.ok === true);
+        if (msg.t === 'ink') {
+          const match = matches.get(String(msg.match));
+          if (match?.players.includes(ws.me.id)) ink.receive(ws, match, msg);
+          return;
+        }
         if (msg.t === 'action') {
           matches.act(String(msg.match), ws.me.id, msg.action);
           return;

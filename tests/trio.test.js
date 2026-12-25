@@ -66,7 +66,7 @@ test('création : nombre de joueurs contrôlé, les autres jeux restent à 2', a
   assert.equal((await make({ game: 'skyjojo', seats: 2, opponents: [] })).status, 400);
   assert.equal((await make({ game: 'skyjojo' })).status, 400);
   const hub = (await call('/api/hub')).data.games;
-  assert.deepEqual(hub.filter((g) => g.maxPlayers === 3).map((g) => g.id), ['skyjojo', 'chavanames']);
+  assert.deepEqual(hub.filter((g) => g.maxPlayers === 3).map((g) => g.id), ['skyjojo', 'chavanames', 'gibrouille']);
   const direct = await make({ game: 'skyjojo', seats: 3, opponents: [b.id, c.id] });
   assert.equal(direct.data.status, 'active');
   await call(`/api/matches/${direct.data.id}/abandon`, a.token, {});
@@ -160,8 +160,8 @@ test('« Rejouer » par plusieurs joueurs : une seule nouvelle partie', async ()
   const { rematchBody } = await import('../public/shared/lobby.js');
   const summary = async (id, u) => (await call(`/api/matches/${id}`, u.token)).data;
   const replay = async (id, u) => (await call('/api/matches', u.token, rematchBody(await summary(id, u)))).data.id;
-  for (const game of ['chavanames', 'skyjojo', 'bataille', 'petanque', 'minigolf']) {
-    const team = ['chavanames', 'skyjojo'].includes(game) ? users.slice(0, 3) : users.slice(0, 2);
+  for (const game of ['chavanames', 'skyjojo', 'gibrouille', 'bataille', 'petanque', 'minigolf']) {
+    const team = ['chavanames', 'skyjojo', 'gibrouille'].includes(game) ? users.slice(0, 3) : users.slice(0, 2);
     const [a, ...others] = team;
     const opponents = others.map((u) => u.id);
     const first = (await call('/api/matches', a.token, { game, seats: team.length, opponents })).data.id;

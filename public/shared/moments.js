@@ -99,3 +99,15 @@ export function chavanames(events = [], view, giver) {
   if (guess.result === 'n') return [m(giver, 'mefiant', 'C’était pourtant clair…', 'Euh… non.', 'On parle la même langue ?')];
   return [minor(m(1 - giver, 'fier', 'Bien sûr que oui.', 'On se comprend 😌'))];
 }
+
+export function gibrouille(events = [], view) {
+  if (view.players.length !== 2) return [];
+  if (events.some((e) => e.type === 'over')) return ending(view.winners, view.players);
+  const out = [];
+  for (const e of events) {
+    if (e.type === 'found') out.push(e.at < 15000 ? m(e.player, 'fier', 'Direct ! 😎', 'Même pas eu besoin de réfléchir.') : minor(m(e.drawer, 'fier', 'Quel talent, je sais 🎨', 'Picasso, c’est moi.')));
+    if (e.type === 'giveup') out.push(m(e.player, 'rate', 'C’était censé être QUOI ?!', 'Mes yeux…'), m(e.drawer, 'mefiant', 'C’était pourtant ressemblant…', 'Personne ne comprend mon art.'));
+    if (e.type === 'hint') out.push(minor(m(e.drawer, 'moquerie', 'Déjà un indice ? 😏', 'Besoin d’aide ?')));
+  }
+  return out;
+}
