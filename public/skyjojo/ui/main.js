@@ -6,12 +6,15 @@ import { loadConfig } from './config.js';
 import { initCards } from './cards.js';
 import { h, clear, toast } from './dom.js';
 import { lobbyScreen, homeUrl, opponentNames, rematchBody } from '../../shared/lobby.js';
+import { Stickers } from '../../shared/reactions.js';
+import { skyjo as momentsOf } from '../../shared/moments.js';
 import { rulesDialog } from './screens.js';
 import { boardScreen, animate, addonActions } from './board.js';
 
 const root = document.getElementById('app');
 const matchId = new URLSearchParams(location.search).get('match');
 const goHome = () => (location.href = homeUrl(matchId));
+let stickers; // photos-réactions privées (rien pour la plupart des parties)
 
 const app = {
   cfg: null,
@@ -39,6 +42,7 @@ async function boot() {
   }
   initCards(app.cfg.cards, app.cfg.modules);
 
+  stickers = new Stickers(matchId);
   const live = new Live();
   app.live = live;
   live.on((ev) => {
@@ -58,6 +62,10 @@ async function boot() {
       if (!['roundOver', 'gameOver'].includes(msg.view?.phase)) app.ui.peekBoard = false;
       document.title = `Skyjojo · ${opponentNames(msg.summary)}`;
       render(msg.events);
+      if (msg.view) {
+        stickers.update(msg.summary);
+        stickers.play(momentsOf(msg.events, msg.view), 350);
+      }
     } else if (msg.t === 'presence' && msg.match === matchId) {
       app.session.online = msg.online;
       render();

@@ -4,11 +4,14 @@
 import { api, session as auth, Live, registerServiceWorker } from '/shared/api.js';
 import { h, clear, toast } from '/shared/dom.js';
 import { lobbyScreen, homeUrl, joinNames, opponentNames, rematchBody } from '/shared/lobby.js';
+import { Stickers } from '/shared/reactions.js';
+import { chavanames as momentsOf } from '/shared/moments.js';
 import { clueError, COLS, GREEN, NEUTRAL, TRAP } from './engine.js';
 
 const root = document.getElementById('app');
 const matchId = new URLSearchParams(location.search).get('match');
 const goHome = () => (location.href = homeUrl(matchId));
+let stickers; // photos-réactions privées (rien pour la plupart des parties)
 
 const ICONS = {
   back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
@@ -43,6 +46,7 @@ function boot() {
   registerServiceWorker();
   const live = new Live();
   app.live = live;
+  stickers = new Stickers(matchId);
   live.on((ev) => {
     if (ev.type === 'status') {
       app.status = ev.status;
@@ -66,6 +70,10 @@ function boot() {
       document.title = `Chavanames · ${opponentNames(msg.summary)}`;
       render();
       announce(msg.events ?? []);
+      if (v) {
+        stickers.update(msg.summary);
+        stickers.play(momentsOf(msg.events, v, before?.giver), 700);
+      }
     } else if (msg.t === 'presence' && msg.match === matchId) {
       app.online = msg.online;
       if (document.activeElement !== clueInput) render(); // ne pas fermer le clavier pour une pastille

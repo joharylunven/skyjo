@@ -3,6 +3,8 @@
 
 import { api, session as auth, Live, registerServiceWorker } from '/shared/api.js';
 import { h, clear, toast } from '/shared/dom.js';
+import { Stickers } from '/shared/reactions.js';
+import { minigolf as momentsOf } from '/shared/moments.js';
 import { cancelZone, CANCEL_PX } from '/shared/aim.js';
 import { holeById } from './courses.js';
 import { W, tauFor, MAX_STROKES, SAMPLE_HZ } from './engine.js';
@@ -11,6 +13,7 @@ import { CourseView } from './render.js';
 const root = document.getElementById('app');
 const matchId = new URLSearchParams(location.search).get('match');
 const goHome = () => (location.href = '/');
+let stickers; // photos-réactions privées (rien pour la plupart des parties)
 
 const ICONS = {
   back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
@@ -46,6 +49,7 @@ const course = new CourseView(canvas);
 function boot() {
   if (!auth.token || !matchId) return goHome();
   registerServiceWorker();
+  stickers = new Stickers(matchId);
   const live = new Live();
   app.live = live;
   live.on((ev) => {
@@ -63,7 +67,11 @@ function boot() {
       app.pending = false;
       document.title = `Minigolf · ${msg.summary.opponent?.name ?? ''}`;
       const shot = (msg.events ?? []).find((e) => e.type === 'shot');
-      if (shot && msg.view.lastShot) startReplay(prev ?? msg.view, msg.view.lastShot);
+      stickers.update(msg.summary, () => {
+        const last = msg.view.lastShot;
+        return last && !shot && last.player !== msg.view.me ? momentsOf(last, msg.view) : [];
+      });
+      if (shot && msg.view.lastShot) startReplay(prev ?? msg.view, msg.view.lastShot, true);
       else if (!prev && msg.view.phase === 'play' && msg.view.players.every((p) => p.strokes === 0)) showIntro(msg.view);
       render();
     } else if (msg.t === 'presence' && msg.match === matchId) {
@@ -152,10 +160,11 @@ function showIntro(view, index = view.hole) {
 
 // ---------------------------------------------------------------------------- rejouer un coup
 
-function startReplay(from, shot = app.view.lastShot) {
+/** `live` : le coup vient d'être joué (sinon, on le revoit depuis le menu). */
+function startReplay(from, shot = app.view.lastShot, live = false) {
   app.aim = null;
-  if (app.anim) app.queue.push({ shot, from });
-  else app.anim = { shot, from, start: performance.now() };
+  if (app.anim) app.queue.push({ shot, from, live });
+  else app.anim = { shot, from, live, start: performance.now() };
 }
 
 /** Position de la balle le long de la trajectoire au temps t (s). */
@@ -175,13 +184,14 @@ function along(path, t) {
 }
 
 function finishReplay() {
-  const { shot } = app.anim;
+  const { shot, live } = app.anim;
   const view = app.view;
   const next = app.queue.shift();
   app.anim = next ? { ...next, start: performance.now() + 900 } : null;
   const res = resultText(shot, view);
   if (shot.result.startsWith('water')) app.splash = { ...shot.splash, at: performance.now() };
   if (res) flash(res);
+  if (live) stickers.play(momentsOf(shot, view, !next), 250);
   const nextHole = next ? next.shot.hole : view.hole;
   if (nextHole !== shot.hole && nextHole < view.holes.length && (next || view.phase === 'play')) {
     if (app.anim) app.anim.start += 2600;

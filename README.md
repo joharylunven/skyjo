@@ -50,6 +50,18 @@ doublé. Partie terminée au seuil choisi (100 par défaut) : le plus petit tota
   notification prévient quand c'est à soi ; en revenant, on retrouve sa place et sa grille.
 - Les parties à 3 sont comptées à part (« À plusieurs »), pas dans les face à face.
 
+## Photos-réactions 📸
+
+Des autocollants-photos peuvent surgir aux moments forts (colonne, carreau, plouf, défaite…) dans les
+parties entre **deux profils choisis**, et nulle part ailleurs : jamais à trois, jamais avec quelqu'un d'autre.
+
+- Les images et leur liste (`reactions.json`) sont dans `data/reactions/`, **hors de Git** et de l'image Docker.
+  Le serveur (`server/reactions.js`) ne les donne qu'aux deux profils, session à l'appui.
+- Ajouter une photo : un `.webp` détouré d'environ 470 px de haut dans ce dossier, et une ligne dans
+  `reactions.json` (`id`, `who`, `moods`). Pas besoin de redémarrer.
+- Humeurs : fier, attaque, moquerie, victoire, defaite, rate, touche, choc, miam, mefiant, attente, egalite.
+- Quand elles surgissent et ce qu'elles disent : `public/shared/moments.js`. Affichage : `public/shared/reactions.js`.
+
 ## Chavanames 🕵️
 
 Jeu d'indices **coopératif** à 2 ou 3, pensé pour le téléphone : 20 mots en grosses cases (4 × 5).

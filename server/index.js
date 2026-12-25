@@ -12,6 +12,7 @@ import { Auth, AuthError, AVATARS } from './auth.js';
 import { Matches, MatchError } from './matches.js';
 import { loadGames, describeGame } from './games/index.js';
 import { Push } from './push.js';
+import { Reactions } from './reactions.js';
 import { BOTS, botInfo, ensureBotProfiles, BotRunner } from './bots.js';
 
 const MIME = {
@@ -35,7 +36,9 @@ const SECURITY_HEADERS = {
 
 export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 'Jojo Arcade', publicDir, pushSubject, pushSend, botDelay = 1500 } = {}) {
   publicDir = resolve(publicDir ?? fileURLToPath(new URL('../public/', import.meta.url)));
-  const store = new Store(dataDir ?? fileURLToPath(new URL('../data/', import.meta.url)));
+  dataDir ??= fileURLToPath(new URL('../data/', import.meta.url));
+  const store = new Store(dataDir);
+  const reactions = new Reactions(dataDir);
   const auth = new Auth(store, { inviteCode });
   const games = await loadGames();
   const matches = new Matches(store, auth, games);
@@ -102,6 +105,19 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
     if (abandon && method === 'POST') return json(res, 200, matches.summary(matches.abandon(abandon[1], needMe().id), me.id));
     const join = path.match(/^\/api\/matches\/([a-f0-9]+)\/join$/);
     if (join && method === 'POST') return json(res, 200, matches.summary(matches.join(join[1], needMe().id), me.id));
+    const stickers = path.match(/^\/api\/matches\/([a-f0-9]+)\/reactions$/);
+    if (stickers && method === 'GET') {
+      const { id } = needMe();
+      const m = matches.get(stickers[1]);
+      return json(res, 200, { photos: m ? await reactions.forMatch(m, id) : [] });
+    }
+    const sticker = path.match(/^\/api\/reactions\/([a-z0-9-]+)$/);
+    if (sticker && method === 'GET') {
+      const image = await reactions.image(sticker[1], needMe().id);
+      if (!image) return json(res, 404, { error: 'Route inconnue.' });
+      // jamais gardée par le navigateur : un autre profil peut se connecter ensuite sur le même téléphone
+      return send(res, 200, image, { 'Content-Type': 'image/webp', 'Cache-Control': 'no-store' });
+    }
     const one = path.match(/^\/api\/matches\/([a-f0-9]+)$/);
     if (one && method === 'GET') {
       const m = matches.get(one[1]);

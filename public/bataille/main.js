@@ -4,11 +4,14 @@
 
 import { api, session as auth, Live, registerServiceWorker } from '/shared/api.js';
 import { h, clear, toast } from '/shared/dom.js';
+import { Stickers } from '/shared/reactions.js';
+import { bataille as momentsOf } from '/shared/moments.js';
 import { shipCells, validateFleet, randomFleet, cellName } from './engine.js';
 
 const root = document.getElementById('app');
 const matchId = new URLSearchParams(location.search).get('match');
 const goHome = () => (location.href = '/');
+let stickers; // photos-réactions privées (rien pour la plupart des parties)
 const DRAFT_KEY = `bataille.draft.${matchId}`;
 
 // Allure de chaque pièce : makis en tranches (futo, cali, maki) ou pièces d'un seul tenant.
@@ -60,6 +63,7 @@ const app = {
 function boot() {
   if (!auth.token || !matchId) return goHome();
   registerServiceWorker();
+  stickers = new Stickers(matchId);
   const live = new Live();
   app.live = live;
   live.on((ev) => {
@@ -79,6 +83,11 @@ function boot() {
       document.title = `Sushi maritime · ${msg.summary.opponent?.name ?? ''}`;
       render(msg.events ?? []);
       announce(msg.events ?? []);
+      stickers.update(msg.summary, () => {
+        const shot = msg.view.theirShots.at(-1);
+        return shot && shot.r !== 'miss' ? momentsOf([{ type: 'shot', by: 1 - msg.view.me, result: shot.r }], msg.view) : [];
+      });
+      stickers.play(momentsOf(msg.events, msg.view), 1100); // après les baguettes
     } else if (msg.t === 'presence' && msg.match === matchId) {
       app.online = msg.online;
       render();

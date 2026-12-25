@@ -4,6 +4,8 @@
 import { api, session as auth, Live, registerServiceWorker } from '/shared/api.js';
 import { h, clear, toast } from '/shared/dom.js';
 import { cancelZone, CANCEL_PX } from '/shared/aim.js';
+import { Stickers } from '/shared/reactions.js';
+import { petanque as momentsOf } from '/shared/moments.js';
 import { terrainById } from './terrains.js';
 import { W, BOULES, BOULE_R, COCHONNET_R, SAMPLE_HZ, throwDistance, terrainFor } from './engine.js';
 import { TerrainView } from './render.js';
@@ -11,6 +13,7 @@ import { TerrainView } from './render.js';
 const root = document.getElementById('app');
 const matchId = new URLSearchParams(location.search).get('match');
 const goHome = () => (location.href = '/');
+let stickers; // photos-réactions privées (rien pour la plupart des parties)
 const METERS = 0.0625; // 1 unité du plateau ≈ 6 cm
 
 const ICONS = {
@@ -47,6 +50,7 @@ const view = new TerrainView(canvas);
 function boot() {
   if (!auth.token || !matchId) return goHome();
   registerServiceWorker();
+  stickers = new Stickers(matchId);
   const live = new Live();
   app.live = live;
   live.on((ev) => {
@@ -64,6 +68,10 @@ function boot() {
       app.pending = false;
       document.title = `Pétanque · ${msg.summary.opponent?.name ?? ''}`;
       const events = msg.events ?? [];
+      stickers.update(msg.summary, () => {
+        const lt = msg.view.lastThrow;
+        return lt && lt.player !== msg.view.me && !events.some((e) => e.type === 'throw') ? momentsOf(lt, [], msg.view) : [];
+      });
       if (events.some((e) => e.type === 'throw') && msg.view.lastThrow) enqueue(prev ?? msg.view, msg.view.lastThrow, events);
       else if (!prev) showMeneCard(msg.view);
       render();
@@ -202,6 +210,7 @@ function finishReplay() {
   app.anim = next ? { ...next, start: performance.now() + 700 } : null;
   const msg = throwText(item.lt, item.events);
   if (msg) flash(msg);
+  if (item.events.length) stickers.play(momentsOf(item.lt, item.events, item.view), 250);
   const done = item.events.find((e) => e.type === 'meneDone');
   if (done) {
     const over = item.events.find((e) => e.type === 'over');
