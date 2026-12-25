@@ -3,8 +3,9 @@
 
 import { api, session as auth, Live, registerServiceWorker } from '/shared/api.js';
 import { h, clear, toast } from '/shared/dom.js';
+import { cancelZone, CANCEL_PX } from '/shared/aim.js';
 import { terrainById } from './terrains.js';
-import { BOULES, BOULE_R, COCHONNET_R, SAMPLE_HZ, throwDistance, terrainFor } from './engine.js';
+import { W, BOULES, BOULE_R, COCHONNET_R, SAMPLE_HZ, throwDistance, terrainFor } from './engine.js';
 import { TerrainView } from './render.js';
 
 const root = document.getElementById('app');
@@ -140,6 +141,9 @@ function throwText(lt, events) {
     'cochonnet-mort': ['Le cochonnet s’est fait la malle ! 🍬💨', 'bad'],
   };
   const m = map[lt.result];
+  // la faute au terrain : seulement si la boule lancée est passée dessus et n'a rien fait de notable
+  const bump = (lt.bumps ?? []).filter((b) => b.id === lt.ids.at(-1)).at(-1);
+  if (!m && bump) return { text: who + { gravier: 'Satané gravier ! 🪨', coquillage: 'Déviée par un coquillage 🐚', brindille: 'Accrochée par une brindille 🌿' }[bump.k], kind: 'meh' };
   if (!m) return mine ? null : { text: `${nameOf(lt.player)} n’a pas le point`, kind: 'meh' };
   return { text: lt.result === 'point' && !mine ? `${nameOf(lt.player)} prend le point` : who + m[0], kind: m[1] };
 }
@@ -241,9 +245,11 @@ function frame(now) {
   const t = (now - t0) / 1000;
   let balls;
   let terrain;
+  let debris;
   if (app.anim) {
     const f = Math.max(0, ((now - app.anim.start) / 1000) * SAMPLE_HZ);
     terrain = terrainById(app.anim.lt.terrain);
+    debris = app.anim.lt.debris;
     balls = ballsAt(app.anim, f);
     const thrown = balls.at(-1);
     // nuage de sable à l'atterrissage
@@ -251,20 +257,31 @@ function frame(now) {
       app.anim.landed = true;
       app.puffs.push({ x: app.anim.lt.landing.x, y: app.anim.lt.landing.y, at: now });
     }
+    // petit sursaut sur un gravier ou une brindille
+    for (const b of app.anim.lt.bumps ?? []) {
+      app.anim.bumped ??= new Set();
+      if (f < b.f || app.anim.bumped.has(b)) continue;
+      app.anim.bumped.add(b);
+      app.puffs.push({ x: b.x, y: b.y, at: now, s: 0.6 });
+    }
     if (f >= app.anim.lt.frames.length + 6) finishReplay();
   } else if (app.hold && now < app.hold.until) {
     terrain = terrainById(s.lastMene?.terrain ?? terrainFor(s).id);
     balls = app.hold.balls;
+    debris = s.lastMene?.debris;
   } else {
     terrain = terrainFor(s);
     balls = s.balls;
+    debris = s.debris;
   }
   view.setTerrain(terrain);
   app.puffs = app.puffs.filter((p) => now - p.at < 800);
   let aim = null;
-  if (app.aim && canThrow()) aim = { angle: app.aim.angle, power: app.aim.power, mode: s.phase === 'cochonnet' ? 'cochonnet' : app.mode };
+  let cancel = null;
+  if (app.aim && canThrow()) cancel = { ...myBall(), radius: cancelRadius(), ...app.aim.cancel };
+  if (cancel && !cancel.inside) aim = { angle: app.aim.angle, power: app.aim.power, mode: s.phase === 'cochonnet' ? 'cochonnet' : app.mode };
   const point = balls.some((b) => b.z) ? null : scoringIds(balls);
-  view.draw({ t, balls, aim, point, puffs: app.puffs.map((p) => ({ ...p, age: (now - p.at) / 1000 })) });
+  view.draw({ t, balls, debris, aim, cancel, point, puffs: app.puffs.map((p) => ({ ...p, age: (now - p.at) / 1000 })) });
 }
 
 const myTurn = () => v()?.phase !== 'over' && v()?.thrower === v()?.me && app.summary?.status === 'active';
@@ -272,30 +289,46 @@ const canThrow = () => myTurn() && !app.anim && !app.pending && app.status === '
 
 // ---------------------------------------------------------------------------- visée au doigt (lance-pierre)
 
+const cancelRadius = () => CANCEL_PX / (view.cssW / W);
+/** La boule à lancer part du cercle tracé au sol. */
+const myBall = () => {
+  const [x, y] = terrainFor(v()).circle;
+  return { x, y };
+};
+
 canvas.addEventListener('pointerdown', (e) => {
   if (!canThrow()) return;
   try {
     canvas.setPointerCapture(e.pointerId);
   } catch {}
-  app.aim = { start: view.toCourse(e.clientX, e.clientY), angle: -Math.PI / 2, power: 0 };
+  const start = view.toCourse(e.clientX, e.clientY);
+  app.aim = { start, angle: -Math.PI / 2, power: 0, cancel: cancelZone(null, start, myBall(), cancelRadius()) };
   hint();
 });
-canvas.addEventListener('pointermove', (e) => {
-  if (!app.aim) return;
-  e.preventDefault();
+function moveAim(e) {
+  if (!app.aim || !v()) return;
   const p = view.toCourse(e.clientX, e.clientY);
   const dx = app.aim.start.x - p.x;
   const dy = app.aim.start.y - p.y;
   const d = Math.hypot(dx, dy);
   app.aim.power = Math.min(1, d / 50);
   if (d > 0.5) app.aim.angle = Math.atan2(dy, dx);
+  // revenir sur le cercle de lancer : le lancer sera annulé si on relâche là
+  app.aim.cancel = cancelZone(app.aim.cancel, p, myBall(), cancelRadius());
   hint();
+}
+canvas.addEventListener('pointermove', (e) => {
+  if (!app.aim) return;
+  e.preventDefault();
+  moveAim(e);
 });
-canvas.addEventListener('pointerup', () => {
+canvas.addEventListener('pointerup', (e) => {
+  moveAim(e); // la position exacte où le doigt se lève
   const a = app.aim;
   app.aim = null;
   hint();
   if (!a || !canThrow()) return;
+  if (a.cancel.inside) return toast('Lancer annulé.');
   if (a.power < 0.03) return toast('Tire plus loin en arrière pour lancer.');
   send({ type: 'throw', mode: v().phase === 'cochonnet' ? 'cochonnet' : app.mode, angle: Math.round(a.angle * 1e4) / 1e4, power: Math.round(a.power * 1e3) / 1e3 });
 });
@@ -316,6 +349,7 @@ function statusText() {
   if (s.phase === 'over') return s.winners[0] === s.players[s.me].id ? 'Tu as gagné ! Yec’hed mat 🍺' : `${nameOf(1 - s.me)} gagne… Kenavo 👋`;
   if (app.anim) return app.anim.lt.player === s.me ? 'Ta boule vole…' : `${nameOf(app.anim.lt.player)} lance…`;
   if (app.aim) {
+    if (app.aim.cancel.inside) return 'Relâche pour annuler le lancer';
     if (app.aim.power < 0.03) return 'Tire en arrière…';
     const m = (throwDistance(app.aim.power) * METERS).toFixed(1).replace('.', ',');
     return `≈ ${m} m · relâche pour ${s.phase === 'cochonnet' ? 'lancer le cochonnet' : app.mode === 'tirer' ? 'tirer' : 'pointer'}`;
@@ -344,10 +378,12 @@ function rulesSheet() {
         'ul.rules',
         {},
         h('li', {}, `Tête-à-tête, ${BOULES} boules chacun : chocolat contre caramel. Le cochonnet est un bonbon au caramel beurre salé.`),
-        h('li', {}, 'Pour lancer : pose le doigt, tire en arrière comme un lance-pierre, relâche. La croix montre où la boule retombe, le rond où elle devrait s’arrêter.'),
+        h('li', {}, 'Pour lancer : pose le doigt, tire en arrière comme un lance-pierre, relâche. Le petit halo montre où la boule retombe, le grand où elle a de bonnes chances de s’arrêter : plus tu lances loin, plus c’est incertain.'),
+        h('li', {}, 'Pour annuler un lancer : ramène le doigt sur ta boule, dans le cercle de lancer. Il devient rouge ; relâche dedans et rien ne part.'),
         h('li', {}, '🎯 Pointer : la boule vole puis roule pour s’approcher du cochonnet. 💥 Tirer : elle vole presque jusqu’au bout et frappe fort pour chasser une boule (carreau si elle prend sa place).'),
         h('li', {}, 'Celui qui lance le cochonnet joue la première boule. Ensuite, joue toujours celui qui n’a pas le point, tant qu’il a des boules.'),
-        h('li', {}, 'Une boule qui sort du terrain ou tombe dans une flaque est morte. Le sable dévie un tout petit peu chaque lancer.'),
+        h('li', {}, 'Une boule qui sort du terrain ou tombe dans une flaque est morte.'),
+        h('li', {}, 'Regarde le sol ! Les gravillons 🪨 et les coquillages 🐚 dévient la boule, les brindilles 🌿 la freinent ou l’arrêtent. Elles ne gênent qu’en roulant : en l’air, la boule passe au-dessus. Le sol change à chaque mène.'),
         h('li', {}, 'Le gagnant de la mène marque une boule par boule mieux placée que la meilleure adverse, puis relance le cochonnet. Premier à 13 (ou 7) !'),
       ),
       h('button.primary', { onClick: () => set({ rules: false }) }, 'Trugarez, compris !'),

@@ -1,7 +1,7 @@
 // Pétanque à Quiberon : physique, règles des mènes, robot.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame, applyAction, viewFor, pointInfo, simulateThrow, BOULES } from '../public/petanque/engine.js';
+import { createGame, applyAction, viewFor, pointInfo, simulateThrow, scatterDebris, terrainDrift, inBounds, BOULES } from '../public/petanque/engine.js';
 import { TERRAINS, terrainById } from '../public/petanque/terrains.js';
 import petanque from '../server/games/petanque.js';
 import { chooseThrow } from '../server/petanque-ai.js';
@@ -112,4 +112,66 @@ test('robot : partie complète robot contre robot jusqu’à 13 ; options du mod
   assert.equal(st.over, true);
   assert.equal(st.result.winners.length, 1);
   assert.match(petanque.status(petanque.create({ players: PLAYERS, options: { target: 13, terrain: 'port-maria' }, seed: 1 })).label, /Mène 1 · 0–0 · Le quai de Port Maria/);
+});
+
+test('gravillons et brindilles : dans le terrain, différents à chaque mène, visibles des deux joueurs', () => {
+  for (const t of TERRAINS)
+    for (let mene = 1; mene <= 20; mene++) {
+      const d = scatterDebris(t, 's', mene);
+      assert.ok(d.length >= 12 && d.length <= 45, `${t.id} : ${d.length}`);
+      assert.deepEqual(d, scatterDebris(t, 's', mene));
+      assert.notDeepEqual(d, scatterDebris(t, 's', mene + 1));
+      for (const x of d) assert.ok(inBounds(t, x.x, x.y) && Math.hypot(x.x - t.circle[0], x.y - t.circle[1]) > 15);
+    }
+  const s = createGame({ players: PLAYERS, seed: 'v' });
+  assert.deepEqual(viewFor(s, 'a').debris, viewFor(s, 'b').debris);
+  assert.ok(!JSON.stringify(viewFor(s, 'a')).includes('"seed"'), 'la graine ne sort pas du serveur');
+});
+
+test('effets : un gravier dévie, une brindille retient, la boule en l’air passe au-dessus', () => {
+  const t = terrainById('grande-plage');
+  const roll = (debris, mode = 'pointer') => simulateThrow(t, [], { id: '0-0', kind: 'boule', owner: 0 }, { angle: UP, power: 0.4, mode, debris });
+  const flat = roll([]).balls[0];
+  assert.equal(flat.x, 50);
+  // elle retombe vers y = 110 et s'arrête vers y = 82
+  const right = roll([{ k: 'gravier', x: 50.8, y: 96, r: 0.7 }]);
+  assert.ok(right.balls[0].x < 49.5, 'caillou à droite : elle part à gauche');
+  assert.ok(roll([{ k: 'gravier', x: 49.2, y: 96, r: 0.7 }]).balls[0].x > 50.5);
+  assert.equal(right.bumps.length, 1);
+  const twig = roll([{ k: 'brindille', x: 50, y: 90, a: 0, l: 6 }]);
+  assert.ok(twig.balls[0].y > flat.y + 2, 'la brindille la freine');
+  assert.deepEqual(roll([{ k: 'gravier', x: 50, y: 125, r: 0.8 }]).balls, roll([]).balls);
+});
+
+test('incertitude : viser juste paie toujours, mais le même geste ne donne jamais deux fois pareil', () => {
+  for (const t of TERRAINS) {
+    const ends = [];
+    let hit = 0;
+    const n = 300;
+    for (let i = 0; i < n; i++) {
+      const o = { angle: UP, power: 0.45, drift: terrainDrift('i', i), debris: scatterDebris(t, 'i', i) };
+      const b = simulateThrow(t, [], { id: '0-0', kind: 'boule', owner: 0 }, { ...o, mode: 'pointer' }).balls[0];
+      if (b) ends.push(b);
+      const target = { id: '1-0', kind: 'boule', owner: 1, x: t.circle[0], y: t.circle[1] - 12 - 128 * 0.45 };
+      if (simulateThrow(t, [target], { id: '0-0', kind: 'boule', owner: 0 }, { ...o, mode: 'tirer' }).hits.includes('1-0')) hit++;
+    }
+    const sd = (k) => {
+      const m = ends.reduce((a, b) => a + b[k], 0) / ends.length;
+      return Math.sqrt(ends.reduce((a, b) => a + (b[k] - m) ** 2, 0) / ends.length);
+    };
+    assert.ok(sd('x') > 1.5 && sd('x') < 5, `${t.id} : écart de côté ${sd('x')}`);
+    assert.ok(sd('y') > 2.5 && sd('y') < 8, `${t.id} : écart en longueur ${sd('y')}`);
+    assert.ok(hit / n > 0.8, `${t.id} : un tir bien visé touche (${hit}/${n})`);
+  }
+});
+
+test('partie commencée avant les gravillons : elle continue, le sol se garnit à la mène suivante', () => {
+  let s = createGame({ players: PLAYERS, target: 7, seed: 'vieux' });
+  delete s.debris;
+  const rand = seeded(3);
+  while (s.mene === 1) {
+    const { expected, ...move } = chooseThrow({ state: s, rand });
+    s = ok(s, move).state;
+  }
+  assert.ok(s.debris.length >= 12);
 });

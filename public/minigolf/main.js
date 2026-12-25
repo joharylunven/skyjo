@@ -3,8 +3,9 @@
 
 import { api, session as auth, Live, registerServiceWorker } from '/shared/api.js';
 import { h, clear, toast } from '/shared/dom.js';
+import { cancelZone, CANCEL_PX } from '/shared/aim.js';
 import { holeById } from './courses.js';
-import { tauFor, MAX_STROKES, SAMPLE_HZ } from './engine.js';
+import { W, tauFor, MAX_STROKES, SAMPLE_HZ } from './engine.js';
 import { CourseView } from './render.js';
 
 const root = document.getElementById('app');
@@ -28,7 +29,7 @@ const app = {
   pending: false,
   anim: null, // { shot, from, start }
   queue: [], // coups reçus pendant qu'un autre se rejoue
-  aim: null, // { start: {x,y}, angle, power }
+  aim: null, // { start: {x,y}, angle, power, cancel }
   splash: null, // { x, y, at }
   intro: null, // carton de présentation d'un trou
   menu: false,
@@ -223,29 +224,34 @@ function frame(now) {
   }
   const splash = app.splash ? { x: app.splash.x, y: app.splash.y, age: (now - app.splash.at) / 1000 } : null;
   let aim = null;
+  let cancel = null;
   if (app.aim && myTurn()) {
     const me = view.players[view.me];
-    aim = { x: me.ball.x, y: me.ball.y, angle: app.aim.angle, power: app.aim.power };
+    cancel = { x: me.ball.x, y: me.ball.y, radius: cancelRadius(), ...app.aim.cancel };
+    if (!cancel.inside) aim = { x: me.ball.x, y: me.ball.y, angle: app.aim.angle, power: app.aim.power };
   }
-  course.draw({ t, tau, balls, aim, splash });
+  course.draw({ t, tau, balls, aim, cancel, splash });
 }
 
 const myTurn = () => app.view?.phase === 'play' && app.view.turn === app.view.me && app.summary?.status === 'active';
+const myBall = () => app.view.players[app.view.me].ball;
 const canShoot = () => myTurn() && !app.anim && !app.pending && app.status === 'open';
 
 // ---------------------------------------------------------------------------- visée au doigt
+
+const cancelRadius = () => CANCEL_PX / (course.cssW / W);
 
 canvas.addEventListener('pointerdown', (e) => {
   if (!canShoot()) return;
   try {
     canvas.setPointerCapture(e.pointerId);
   } catch {}
-  app.aim = { start: course.toCourse(e.clientX, e.clientY), angle: -Math.PI / 2, power: 0 };
+  const start = course.toCourse(e.clientX, e.clientY);
+  app.aim = { start, angle: -Math.PI / 2, power: 0, cancel: cancelZone(null, start, myBall(), cancelRadius()) };
   updateAimHint();
 });
-canvas.addEventListener('pointermove', (e) => {
-  if (!app.aim) return;
-  e.preventDefault();
+function moveAim(e) {
+  if (!app.aim || !app.view) return;
   const p = course.toCourse(e.clientX, e.clientY);
   // on tire « en arrière » comme un lance-pierre : la balle part à l'opposé du doigt
   const dx = app.aim.start.x - p.x;
@@ -253,13 +259,22 @@ canvas.addEventListener('pointermove', (e) => {
   const d = Math.hypot(dx, dy);
   app.aim.power = Math.min(1, d / 42);
   if (d > 0.5) app.aim.angle = Math.atan2(dy, dx);
+  // revenir sur sa balle : le tir sera annulé si on relâche là
+  app.aim.cancel = cancelZone(app.aim.cancel, p, myBall(), cancelRadius());
   updateAimHint();
+}
+canvas.addEventListener('pointermove', (e) => {
+  if (!app.aim) return;
+  e.preventDefault();
+  moveAim(e);
 });
-const release = () => {
+const release = (e) => {
+  moveAim(e); // la position exacte où le doigt se lève
   const a = app.aim;
   app.aim = null;
   updateAimHint();
   if (!a || !canShoot()) return;
+  if (a.cancel.inside) return toast('Tir annulé.');
   if (a.power < 0.04) return toast('Tire plus loin en arrière pour jouer.');
   send({ type: 'shot', angle: Math.round(a.angle * 1e4) / 1e4, power: Math.round(a.power * 1e3) / 1e3 });
 };
@@ -281,6 +296,7 @@ function statusText() {
   if (app.summary?.status === 'abandoned') return 'Partie abandonnée';
   if (v.phase === 'over') return v.winners.length > 1 ? 'Égalité parfaite !' : v.winners[0] === v.players[v.me].id ? 'Tsara be ! Tu as gagné 🏆' : `${playerName(1 - v.me)} gagne cette fois…`;
   if (app.anim) return app.anim.shot.player === v.me ? 'Ta balle roule…' : `${playerName(app.anim.shot.player)} a joué…`;
+  if (app.aim?.cancel.inside) return 'Relâche pour annuler le tir';
   if (app.aim) return app.aim.power < 0.04 ? 'Tire en arrière…' : `Puissance ${Math.round(app.aim.power * 100)} % · relâche pour jouer`;
   if (app.pending) return 'Coup envoyé…';
   if (myTurn()) return 'À toi ! Tire en arrière avec le doigt, relâche pour jouer.';
@@ -332,6 +348,7 @@ function rulesSheet() {
         {},
         h('li', {}, 'On joue chacun son tour sur le même trou ; les balles ne se gênent pas.'),
         h('li', {}, 'Pour jouer : pose le doigt n’importe où, tire en arrière comme un lance-pierre (plus tu tires loin, plus c’est fort), relâche.'),
+        h('li', {}, 'Pour annuler un tir : ramène le doigt sur ta balle. Un cercle rouge apparaît ; relâche dedans et rien ne part.'),
         h('li', {}, 'Sable et boue freinent fort, les pentes (flèches) font rouler, les charrettes à zébus bougent pendant le coup, le tronc creux te fait ressortir plus loin.'),
         h('li', {}, 'Dans l’eau : un coup de pénalité et la balle revient où elle était.'),
         h('li', {}, `Au bout de ${MAX_STROKES} coups sans finir, la balle est ramassée et compte ${MAX_STROKES + 1}.`),

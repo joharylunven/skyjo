@@ -1,7 +1,7 @@
 // Skyjojo côté serveur : le moteur pur de public/skyjojo/engine tourne ici, le serveur est l'arbitre.
 
 import { readFileSync } from 'node:fs';
-import { createGame, applyAction, viewFor, registerAddon, getAddon } from '../../public/skyjojo/engine/index.js';
+import { createGame, applyAction, viewFor, registerAddon, getAddon, THREE_PLAYER_RULES } from '../../public/skyjojo/engine/index.js';
 
 const root = new URL('../../public/skyjojo/', import.meta.url);
 const readJson = (p) => JSON.parse(readFileSync(new URL(p, root), 'utf8'));
@@ -15,13 +15,15 @@ export default {
   emoji: '🃏',
   color: '#f3e04f',
   path: '/skyjojo/',
+  maxPlayers: 3,
   options: [],
 
   async init() {
     const game = readJson('config/game.json');
     const cards = readJson('config/cards.json');
     const addons = readJson('config/addons.json');
-    for (const id of addons.available) {
+    // `retired` : plus proposées, mais nécessaires aux parties déjà commencées avec
+    for (const id of [...addons.available, ...(addons.retired ?? [])]) {
       if (!getAddon(id)) registerAddon((await import(new URL(`addons/${id}.js`, root))).default);
     }
     cfg = { game, cards, addons };
@@ -56,7 +58,7 @@ export default {
   create({ players, options, seed }) {
     return createGame({
       players,
-      rules: { ...cfg.game.rules, endThreshold: options.endThreshold },
+      rules: { ...cfg.game.rules, ...(players.length > 2 ? THREE_PLAYER_RULES : {}), endThreshold: options.endThreshold },
       deck: cfg.cards.deck,
       addons: options.addons,
       addonOptions: cfg.addons.options,

@@ -1,6 +1,6 @@
 // Robot de pétanque (« Mamie Soizic »). Comme au minigolf, il ne triche pas : il essaie des
-// lancers avec le même simulateur que l'arbitre, sans connaître la petite dérive du sable, et
-// garde celui qui reste bon quand le sable dévie un peu. Il pointe très bien et tire quand
+// lancers avec le même simulateur que l'arbitre. Il voit les gravillons et les brindilles comme tout
+// le monde, mais pas le hasard du lancer : il garde celui qui reste bon en moyenne. Il pointe très bien et tire quand
 // l'adversaire tient le point de près.
 
 import { simulateThrow, pointInfo, terrainFor, throwDistance, BOULES } from '../public/petanque/engine.js';
@@ -10,11 +10,11 @@ export const LEVELS = { bon: { angle: 0.006, power: 0.012 } };
 const powerFor = (d) => Math.min(1, Math.max(0.02, (d - 12) / 128));
 const gaussian = (rand) => Math.max(-2.2, Math.min(2.2, Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand())));
 const DRIFTS = [
-  { angle: 0, dist: 0 },
-  { angle: 1, dist: 0 },
-  { angle: -1, dist: 0 },
-  { angle: 0, dist: 1 },
-  { angle: 0, dist: -1 },
+  { angle: 0, dist: 0, rough: 1 },
+  { angle: 1, dist: 0, bounce: -0.5, rough: 2 },
+  { angle: -1, dist: 0, bounce: 0.5, rough: 3 },
+  { angle: 0, dist: 0.7, roll: 0.7, rough: 4 },
+  { angle: 0, dist: -0.7, roll: -0.7, rough: 5 },
 ];
 
 /** Valeur d'une situation pour le joueur me (plus c'est grand, mieux c'est). */
@@ -75,14 +75,14 @@ export function chooseThrow({ state, level = 'bon', rand = Math.random }) {
     for (const dp of [-0.012, 0, 0.012]) for (const da of [-0.004, 0, 0.004]) candidates.push({ mode: 'tirer', angle: angle + da, power: powerFor(d / 0.95) + dp });
   }
 
+  const worth = (cand, drift) => value(simulateThrow(t, state.balls, { id, kind: 'boule', owner: me }, { ...cand, drift, debris: state.debris }).balls, left, me);
+  // d'abord un tri rapide, puis seuls les plus prometteurs sont essayés dans plusieurs conditions
+  // (le calcul occupe tout le serveur : il doit rester court)
+  const short = candidates.map((cand) => ({ ...cand, v0: worth(cand, DRIFTS[0]) })).sort((a, b) => b.v0 - a.v0);
+  const kept = [...short.filter((c) => c.mode === 'pointer').slice(0, 12), ...short.filter((c) => c.mode === 'tirer').slice(0, 8)];
   let best = null;
-  for (const cand of candidates) {
-    let total = 0;
-    for (const drift of DRIFTS) {
-      const sim = simulateThrow(t, state.balls, { id, kind: 'boule', owner: me }, { ...cand, drift });
-      total += value(sim.balls, left, me);
-    }
-    const v = total / DRIFTS.length;
+  for (const { v0, ...cand } of kept) {
+    const v = (v0 + DRIFTS.slice(1).reduce((sum, drift) => sum + worth(cand, drift), 0)) / DRIFTS.length;
     if (!best || v > best.v) best = { ...cand, v };
   }
   return { ...play(best), expected: Math.round(best.v * 100) / 100 };

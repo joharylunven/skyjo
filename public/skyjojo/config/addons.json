@@ -2,13 +2,15 @@
   "available": [
     "etoile",
     "coup-oeil",
-    "joker",
-    "double",
-    "spy"
+    "joker"
   ],
   "enabled": [
     "etoile",
     "coup-oeil"
+  ],
+  "retired": [
+    "double",
+    "spy"
   ],
   "options": {
     "etoile": {
@@ -16,7 +18,8 @@
       "value": 20
     },
     "coup-oeil": {
-      "value": 13
+      "count": 4,
+      "value": 10
     },
     "joker": {
       "count": 4,

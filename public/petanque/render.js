@@ -1,9 +1,10 @@
 // Dessin d'un terrain de pétanque à Quiberon : sol (sable, pavés, pontons), mer, obstacles,
 // boules en chocolat et en caramel, cochonnet bonbon, visée et décors animés.
 
-import { W, H, BOULE_R, COCHONNET_R, throwDistance, inPoly } from './engine.js';
+import { W, H, BOULE_R, COCHONNET_R, throwDistance, flightShare, aimSpread, twigEnds, inPoly } from './engine.js';
 import { COCHONNET_ZONE } from './terrains.js';
 import { SPRITES } from './decor.js';
+import { drawCancelZone } from '../shared/aim.js';
 
 export { COCHONNET_ZONE };
 const TAU = Math.PI * 2;
@@ -330,9 +331,9 @@ export class TerrainView {
 
   /**
    * balls : [{ x, y, z, kind, owner, highlight }] ; aim : { angle, power, mode } ; t : secondes.
-   * point : { ids: boules qui marquent, holder } ; puffs : [{ x, y, age }]
+   * point : { ids: boules qui marquent, holder } ; puffs : [{ x, y, age, s }] ; debris : gravillons, brindilles…
    */
-  draw({ t, balls = [], aim = null, point = null, puffs = [] }) {
+  draw({ t, balls = [], aim = null, cancel = null, point = null, puffs = [], debris = [] }) {
     const c = this.ctx;
     const tr = this.terrain;
     c.setTransform(1, 0, 0, 1, 0, 0);
@@ -382,6 +383,8 @@ export class TerrainView {
       c.restore();
     }
 
+    for (const d of debris) this.drawDebris(c, d);
+
     // le point : trait vers la meilleure boule
     const coch = balls.find((b) => b.kind === 'cochonnet' && !b.z);
     if (point && coch) {
@@ -401,12 +404,13 @@ export class TerrainView {
     // nuages de sable à l'atterrissage
     for (const p of puffs) {
       const k = p.age / 0.7;
+      const s = p.s ?? 1;
       if (k > 1) continue;
       for (let i = 0; i < 7; i++) {
         const a = (i / 7) * TAU + p.x;
         c.fillStyle = `rgba(235,215,165,${0.7 * (1 - k)})`;
         c.beginPath();
-        c.arc(p.x + Math.cos(a) * (1 + k * 4), p.y + Math.sin(a) * (1 + k * 3), 0.7 * (1 - k * 0.5), 0, TAU);
+        c.arc(p.x + Math.cos(a) * (1 + k * 4) * s, p.y + Math.sin(a) * (1 + k * 3) * s, 0.7 * s * (1 - k * 0.5), 0, TAU);
         c.fill();
       }
     }
@@ -419,6 +423,67 @@ export class TerrainView {
 
     const decor = [...(tr.decor ?? [])].sort((a, b) => a.y - b.y);
     for (const d of decor) SPRITES[d.k]?.(c, d.x, d.y, d.s ?? 1, t, d);
+
+    if (cancel) drawCancelZone(c, cancel); // par-dessus tout : c'est une consigne
+  }
+
+  /** Un gravillon, un coquillage ou une brindille : petit, mais lisible sur un téléphone. */
+  drawDebris(c, d) {
+    if (d.k === 'brindille') {
+      const [[x0, y0], [x1, y1]] = twigEnds(d);
+      const [ux, uy] = [Math.cos(d.a), Math.sin(d.a)];
+      const twig = (dx, dy, color, width) => {
+        c.strokeStyle = color;
+        c.lineWidth = width;
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(x0 + dx, y0 + dy);
+        c.quadraticCurveTo(d.x - uy * 0.6 + dx, d.y + ux * 0.6 + dy, x1 + dx, y1 + dy);
+        // deux petites branches
+        c.moveTo(d.x + dx, d.y + dy);
+        c.lineTo(d.x + ux * 1.1 + uy * 1.3 + dx, d.y + uy * 1.1 - ux * 1.3 + dy);
+        c.moveTo(d.x - ux * 1.2 + dx, d.y - uy * 1.2 + dy);
+        c.lineTo(d.x - ux * 0.3 - uy * 1.2 + dx, d.y - uy * 0.3 + ux * 1.2 + dy);
+        c.stroke();
+      };
+      twig(0.25, 0.4, 'rgba(0,0,0,0.3)', 0.65);
+      twig(0, 0, '#5b3a1c', 0.6);
+      twig(-0.08, -0.1, 'rgba(190,140,85,0.75)', 0.2);
+      c.lineCap = 'butt';
+      return;
+    }
+    const { x, y, r } = d;
+    c.fillStyle = 'rgba(0,0,0,0.3)';
+    c.beginPath();
+    c.ellipse(x + 0.2, y + 0.35, r * 1.1, r * 0.9, 0, 0, TAU);
+    c.fill();
+    if (d.k === 'coquillage') {
+      c.fillStyle = '#fbeee2';
+      c.strokeStyle = '#c97f68';
+      c.lineWidth = 0.15;
+      c.beginPath();
+      c.moveTo(x, y + r);
+      c.arc(x, y, r * 1.15, Math.PI * 0.85, Math.PI * 2.15);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      c.beginPath();
+      for (const k of [-0.6, 0, 0.6]) {
+        c.moveTo(x, y + r * 0.9);
+        c.lineTo(x + k * r, y - r * 0.85);
+      }
+      c.stroke();
+      return;
+    }
+    const tint = Math.floor(x * 7 + y * 3) % 3;
+    c.fillStyle = ['#77726b', '#8c857b', '#666a70'][tint];
+    c.beginPath();
+    c.ellipse(x, y, r * 1.1, r * 0.85, tint, 0, TAU);
+    c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.45)';
+    c.beginPath();
+    c.ellipse(x - r * 0.3, y - r * 0.3, r * 0.4, r * 0.25, tint, 0, TAU);
+    c.fill();
   }
 
   drawBall(c, b, point) {
@@ -498,7 +563,7 @@ export class TerrainView {
   drawAim(c, { angle, power, mode }) {
     const [cx, cy] = this.terrain.circle;
     const D = throwDistance(power);
-    const frac = mode === 'tirer' ? 0.95 : mode === 'cochonnet' ? 0.6 : 0.55;
+    const frac = flightShare(mode);
     const lx = cx + Math.cos(angle) * D * frac;
     const ly = cy + Math.sin(angle) * D * frac;
     const ex = cx + Math.cos(angle) * D;
@@ -518,27 +583,40 @@ export class TerrainView {
     }
     c.stroke();
     c.setLineDash([]);
-    // point de chute
-    c.strokeStyle = mode === 'tirer' ? '#e1262d' : '#fbfaf5';
-    c.lineWidth = 0.5;
-    c.beginPath();
-    c.moveTo(lx - 1.5, ly - 1.5);
-    c.lineTo(lx + 1.5, ly + 1.5);
-    c.moveTo(lx + 1.5, ly - 1.5);
-    c.lineTo(lx - 1.5, ly + 1.5);
-    c.stroke();
-    if (mode !== 'tirer') {
-      // où elle devrait s'arrêter (sur sable plat)
-      c.strokeStyle = 'rgba(255,255,255,0.9)';
-      c.setLineDash([0.6, 0.6]);
+    // où elle devrait finir : une zone, pas un point (la main, le rebond et le sol décident du reste)
+    const spread = aimSpread(power, mode, this.terrain.ground);
+    const blur = (x, y, along, across, rgb, strength) => {
+      c.save();
+      c.translate(x, y);
+      c.rotate(angle);
+      c.scale(along, across);
+      const g = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+      g.addColorStop(0, `rgba(${rgb},${strength})`);
+      g.addColorStop(0.6, `rgba(${rgb},${strength * 0.6})`);
+      g.addColorStop(1, `rgba(${rgb},0)`);
+      c.fillStyle = g;
       c.beginPath();
-      c.moveTo(lx, ly);
-      c.lineTo(ex, ey);
+      c.arc(0, 0, 1, 0, TAU);
+      c.fill();
+      c.restore();
+    };
+    // contour doux : le halo clair se perdrait sur le sable
+    const ring = (x, y, along, across, color) => {
+      c.strokeStyle = color;
+      c.lineWidth = 0.35;
+      c.setLineDash([0.9, 0.9]);
+      c.beginPath();
+      c.ellipse(x, y, along, across, angle, 0, TAU);
       c.stroke();
       c.setLineDash([]);
-      c.beginPath();
-      c.arc(ex, ey, mode === 'cochonnet' ? 1.4 : 2.2, 0, TAU);
-      c.stroke();
+    };
+    if (mode === 'tirer') {
+      blur(lx, ly, spread.along * 1.6 + 1, spread.across * 1.6 + 1, '225,38,45', 0.8);
+      ring(lx, ly, spread.along * 1.4 + 1, spread.across * 1.4 + 1, 'rgba(150,20,25,0.6)');
+    } else {
+      blur(lx, ly, 2.2, 1.6, '255,255,255', 0.6); // point de chute
+      blur(ex, ey, spread.along * 1.9, spread.across * 1.9, '255,255,255', 0.8);
+      ring(ex, ey, spread.along * 1.6, spread.across * 1.6, 'rgba(35,50,95,0.55)');
     }
   }
 }

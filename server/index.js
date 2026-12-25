@@ -100,6 +100,8 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
     }
     const abandon = path.match(/^\/api\/matches\/([a-f0-9]+)\/abandon$/);
     if (abandon && method === 'POST') return json(res, 200, matches.summary(matches.abandon(abandon[1], needMe().id), me.id));
+    const join = path.match(/^\/api\/matches\/([a-f0-9]+)\/join$/);
+    if (join && method === 'POST') return json(res, 200, matches.summary(matches.join(join[1], needMe().id), me.id));
     const one = path.match(/^\/api\/matches\/([a-f0-9]+)$/);
     if (one && method === 'GET') {
       const m = matches.get(one[1]);
@@ -179,10 +181,13 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
     sendWs(ws, { t: 'match', summary: matches.summary(match, ws.me.id), view: matches.view(match.id, ws.me.id), events });
   }
 
+  /** Joueurs de la partie qui ont son écran ouvert en ce moment. */
+  const onlineIn = (match) => match.players.filter((id) => [...clients].some((c) => c.watching === match.id && c.me.id === id));
+
   function presence(matchId) {
     const match = matches.get(matchId);
     if (!match) return;
-    const online = [...new Set([...clients].filter((c) => c.watching === matchId).map((c) => c.me.id))];
+    const online = onlineIn(match);
     for (const c of clients) if (c.watching === matchId) sendWs(c, { t: 'presence', match: matchId, online });
   }
 
@@ -190,10 +195,21 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
     notifyPlayers(match, meta);
     bots.check(match);
     for (const c of clients) {
-      if (!c.me || !match.players.includes(c.me.id)) continue;
+      if (!c.me) continue;
+      if (!match.players.includes(c.me.id)) {
+        // quelqu'un regarde le salon avec le lien, sans avoir (encore) pris de place
+        if (c.watching !== match.id) continue;
+        if (match.status === 'lobby') pushMatch(c, match, events);
+        else {
+          c.watching = null;
+          sendWs(c, { t: 'error', code: 'forbidden', message: match.status === 'active' ? 'Trop tard : la partie est complète.' : 'Ce salon a été annulé.' });
+        }
+        continue;
+      }
       if (c.watching === match.id) pushMatch(c, match, events);
       else sendWs(c, { t: 'matches' });
     }
+    if (meta.joined) presence(match.id); // le nouveau venu compte tout de suite comme présent
   });
 
   // ------------------------------------------------------------------ notifications
@@ -201,7 +217,7 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
   /** Un joueur a-t-il l'appli ouverte et visible (accueil ou partie) ? Alors pas de notification. */
   const isLooking = (profileId) => [...clients].some((c) => c.me?.id === profileId && !c.hidden && c.readyState === c.OPEN);
 
-  function notifyPlayers(match, { actor, awaitingBefore = [], created = false } = {}) {
+  function notifyPlayers(match, { actor, awaitingBefore = [], created = false, joined = false } = {}) {
     const game = games.get(match.game);
     const awaiting = matches.awaiting(match);
     const actorName = auth.getProfile(actor)?.name ?? 'Ton adversaire';
@@ -209,10 +225,15 @@ export async function startServer({ port = 8080, dataDir, inviteCode, hubName = 
     for (const pid of match.players) {
       if (pid === actor || !push.hasDevice(pid) || isLooking(pid)) continue;
       let body = null;
-      if (created) body = `${actorName} te lance une partie. À toi de jouer !`;
+      if (created) body = match.status === 'lobby' ? `${actorName} t’invite à une partie à ${match.seats}.` : `${actorName} te lance une partie${match.players.length > 2 ? ' à 3' : ''}. À toi de jouer !`;
+      else if (joined) body = match.status === 'active' ? `${actorName} a rejoint : la partie commence !` : null;
       else if (match.status === 'finished') {
         const w = match.result?.winners ?? [];
-        body = w.length !== 1 ? `Égalité avec ${actorName} !` : w[0] === pid ? `Tu as gagné contre ${actorName} ! 🎉` : `${actorName} a gagné cette fois… Revanche ?`;
+        if (match.result?.coop) body = w.length ? 'Gagné, tous ensemble ! 🎉' : 'Perdu cette fois… On retente ?';
+        else if (match.players.length > 2) {
+          const names = w.map((id) => auth.getProfile(id)?.name).join(' et ');
+          body = !w.includes(pid) ? `${names} ${w.length > 1 ? 'ont' : 'a'} gagné cette fois… Revanche ?` : w.length > 1 ? 'Égalité en tête !' : 'Tu as gagné la partie à 3 ! 🎉';
+        } else body = w.length !== 1 ? `Égalité avec ${actorName} !` : w[0] === pid ? `Tu as gagné contre ${actorName} ! 🎉` : `${actorName} a gagné cette fois… Revanche ?`;
       } else if (match.status === 'abandoned') body = `${actorName} a abandonné la partie.`;
       else if (awaiting.includes(pid) && !awaitingBefore.includes(pid)) body = `${actorName} a joué : à toi ! · ${label}`;
       if (!body) continue;

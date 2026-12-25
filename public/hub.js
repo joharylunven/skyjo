@@ -2,6 +2,7 @@
 
 import { api, session, Live, ApiError, registerServiceWorker, isIos, isStandalone, pushSupported, currentPush, enablePush, disablePush } from './shared/api.js';
 import { h, clear, toast } from './shared/dom.js';
+import { opponentNames, joinNames } from './shared/lobby.js';
 
 const root = document.getElementById('app');
 
@@ -78,8 +79,17 @@ async function logout(callServer = true) {
   render();
 }
 
+/** Lien de partie ouvert sans être connecté : on y retourne après la connexion. */
+function followNext() {
+  const next = new URLSearchParams(location.search).get('next') ?? '';
+  if (!/^\/[a-z]+\/\?match=[a-f0-9]+$/.test(next)) return false;
+  location.replace(next);
+  return true;
+}
+
 async function signedIn({ token, profile }) {
   session.token = token;
+  if (followNext()) return;
   state.me = profile;
   state.sheet = null;
   startLive();
@@ -176,12 +186,14 @@ function turnPushOn() {
 }
 
 function matchRow(m) {
-  const tag = m.status !== 'active' ? null : m.yourTurn ? h('span.tag.go', {}, 'À toi !') : h('span.tag', {}, `À ${m.opponent?.name ?? '…'}`);
+  const waited = joinNames((m.awaiting ?? []).map((id) => m.players.find((p) => p?.id === id)?.name ?? '…'));
+  const tag = m.status === 'lobby' ? h('span.tag', {}, 'En attente') : m.status !== 'active' ? null : m.yourTurn ? h('span.tag.go', {}, 'À toi !') : h('span.tag', {}, `À ${waited || (m.opponent?.name ?? '…')}`);
+  const versus = m.status === 'lobby' && !m.opponents.length ? '' : `${m.coop ? 'avec' : 'contre'} ${opponentNames(m) || '?'} · `;
   return h(
     'button.match',
     { onClick: () => openMatch(m) },
     h('span.game-chip', { style: { '--c': gameOf(m.game)?.color ?? '#888' } }, m.emoji ?? '🎲'),
-    h('span.match-text', {}, h('strong', {}, `${m.gameName}`), h('small', {}, `contre ${m.opponent?.name ?? '?'} · ${m.label}`)),
+    h('span.match-text', {}, h('strong', {}, `${m.gameName}`), h('small', {}, `${versus}${m.label}`)),
     tag,
   );
 }
@@ -189,7 +201,7 @@ function matchRow(m) {
 const gameOf = (id) => state.hub.games.find((g) => g.id === id);
 
 function homeScreen() {
-  const active = state.matches.filter((m) => m.status === 'active').sort((a, b) => b.yourTurn - a.yourTurn || b.updatedAt - a.updatedAt);
+  const active = state.matches.filter((m) => m.status === 'active' || m.status === 'lobby').sort((a, b) => b.yourTurn - a.yourTurn || b.updatedAt - a.updatedAt);
   const games = state.hub.games;
   return h(
     'main.screen.hub.home',
@@ -234,8 +246,8 @@ function homeScreen() {
 }
 
 function scoresSection() {
-  const { rivals, history } = state.stats;
-  if (!rivals.length) return h('section', {}, h('h2.section-title', {}, 'Scores'), h('p.empty', {}, 'Les victoires apparaîtront ici après votre première partie.'));
+  const { rivals, history, groups = [] } = state.stats;
+  if (!rivals.length && !groups.length) return h('section', {}, h('h2.section-title', {}, 'Scores'), h('p.empty', {}, 'Les victoires apparaîtront ici après votre première partie.'));
   return h(
     'section',
     {},
@@ -258,14 +270,29 @@ function scoresSection() {
         ),
       ),
     ),
+    groups.length
+      ? h(
+          'div.panel',
+          {},
+          h('strong', {}, 'À plusieurs'),
+          h(
+            'table.per-game',
+            {},
+            groups.map((g) => h('tr', {}, h('td', {}, `${g.gameName} à ${g.players}`), h('td', {}, `${g.wins} gagnée${g.wins > 1 ? 's' : ''}`), h('td.dim', {}, `${g.played} partie${g.played > 1 ? 's' : ''}`))),
+          ),
+        )
+      : null,
     h('h2.section-title', {}, 'Historique'),
     h(
       'ol.history',
       {},
       history.slice(0, 20).map((m) => {
-        const won = m.result?.winners?.length === 1 && m.result.winners[0] === state.me.id;
-        const draw = (m.result?.winners?.length ?? 0) !== 1;
-        const scores = m.players.map((p) => `${p?.name ?? '?'} ${m.result?.scores?.[p?.id] ?? ''}`).join(' · ');
+        const winners = m.result?.winners ?? [];
+        const coop = !!m.result?.coop;
+        // à 3, une égalité en tête entre les deux autres reste une défaite
+        const draw = !coop && winners.length !== 1 && (!winners.length || winners.includes(state.me.id));
+        const won = !draw && winners.includes(state.me.id);
+        const scores = coop ? `avec ${opponentNames(m)} · ${m.result.summary ?? ''}` : m.players.map((p) => `${p?.name ?? '?'} ${m.result?.scores?.[p?.id] ?? ''}`).join(' · ');
         return h(
           'li',
           { onClick: () => openMatch(m) },
@@ -359,6 +386,8 @@ function newMatchSheet(sheet) {
   const humans = state.hub.profiles.filter((p) => p.id !== state.me.id);
   const bots = game.bots ?? [];
   const others = [...humans, ...bots];
+  const trio = sheet.seats === 3;
+  sheet.guests ??= [];
   sheet.opponent ??= humans.length === 1 ? humans[0].id : others.length === 1 ? others[0].id : null;
   const optionFields = (game.options ?? []).map((o) => {
     if (o.type === 'select') {
@@ -404,16 +433,36 @@ function newMatchSheet(sheet) {
   });
   const go = () =>
     submit(async () => {
-      if (!sheet.opponent) throw new Error('Choisis ton adversaire.');
-      const m = await api('/api/matches', { method: 'POST', body: { game: game.id, opponent: sheet.opponent, options } });
+      if (!trio && !sheet.opponent) throw new Error(game.coop ? 'Choisis ton partenaire.' : 'Choisis ton adversaire.');
+      const who = trio ? { seats: 3, opponents: sheet.guests } : { opponent: sheet.opponent };
+      const m = await api('/api/matches', { method: 'POST', body: { game: game.id, ...who, options } });
       openMatch(m);
     });
+  const pick = (p) => {
+    if (!trio) sheet.opponent = p.id;
+    else if (sheet.guests.includes(p.id)) sheet.guests = sheet.guests.filter((id) => id !== p.id);
+    else sheet.guests = [...sheet.guests, p.id].slice(-2);
+    render();
+  };
+  const chosen = (p) => (trio ? sheet.guests.includes(p.id) : sheet.opponent === p.id);
   return sheetEl(`${game.emoji} ${game.name}`, [
+    game.maxPlayers > 2
+      ? h(
+          'div.field',
+          {},
+          'Nombre de joueurs',
+          h(
+            'div.seats',
+            {},
+            [2, 3].map((n) => h('button', { class: (sheet.seats ?? 2) === n ? 'on' : '', 'aria-pressed': String((sheet.seats ?? 2) === n), onClick: () => ((sheet.seats = n), render()) }, `${n} joueurs`)),
+          ),
+        )
+      : null,
     others.length
       ? h(
           'div.field',
           {},
-          'Adversaire',
+          game.coop ? (trio ? 'Partenaires' : 'Partenaire') : trio ? 'Adversaires' : 'Adversaire',
           h(
             'div.opponents',
             {},
@@ -421,11 +470,8 @@ function newMatchSheet(sheet) {
               h(
                 'button.opponent',
                 {
-                  class: sheet.opponent === p.id ? 'on' : '',
-                  onClick: () => {
-                    sheet.opponent = p.id;
-                    render();
-                  },
+                  class: chosen(p) ? 'on' : '',
+                  onClick: () => pick(p),
                 },
                 avatar(p),
                 p.bot ? h('span.bot-name', {}, h('span', {}, p.name), h('small', {}, p.blurb)) : p.name,
@@ -435,8 +481,9 @@ function newMatchSheet(sheet) {
         )
       : h('p.notice', {}, 'Personne d’autre n’a encore de profil : envoie le lien et le code d’invitation à ton adversaire.'),
     bots.length && !humans.length ? h('p.small', {}, 'En attendant un adversaire en chair et en os, défie un robot !') : null,
+    trio && sheet.guests.length < 2 ? h('p.small', {}, 'Choisis deux joueurs pour commencer tout de suite. Sinon, un salon s’ouvre : envoie son lien, et les places libres se remplissent.') : null,
     ...optionFields,
-    h('button.primary.big', { disabled: state.busy || !others.length, onClick: go }, 'Lancer la partie'),
+    h('button.primary.big', { disabled: state.busy || (!trio && !others.length), onClick: go }, trio && sheet.guests.length < 2 ? 'Ouvrir le salon' : 'Lancer la partie'),
   ]);
 }
 
@@ -509,6 +556,7 @@ async function boot() {
     clear(root).append(h('main.screen.hub', {}, h('h1', {}, 'Serveur injoignable'), h('p', {}, e.message), h('button', { onClick: () => location.reload() }, 'Réessayer')));
     return;
   }
+  if (state.me && followNext()) return;
   if (state.me) {
     startLive();
     await refresh();

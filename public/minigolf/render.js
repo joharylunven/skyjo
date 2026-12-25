@@ -3,6 +3,7 @@
 
 import { W, H, BALL_R, HOLE_R, moverAt } from './engine.js';
 import { SPRITES } from './decor.js';
+import { drawCancelZone } from '../shared/aim.js';
 
 const TAU = Math.PI * 2;
 
@@ -373,7 +374,7 @@ export class CourseView {
    * balls : [{ x, y, color, label, hidden }] ; tau : horloge des charrettes ; aim : { x, y, angle, power }
    * splash : { x, y, age } ; t : secondes.
    */
-  draw({ t, tau, balls = [], aim = null, splash = null }) {
+  draw({ t, tau, balls = [], aim = null, cancel = null, splash = null }) {
     const c = this.ctx;
     const h = this.hole;
     c.setTransform(1, 0, 0, 1, 0, 0);
@@ -454,6 +455,8 @@ export class CourseView {
     // décors, du fond vers le devant
     const decor = [...(h.decor ?? [])].sort((a, b) => a.y - b.y);
     for (const d of decor) SPRITES[d.k]?.(c, d.x, d.y, d.s ?? 1, t, d);
+
+    if (cancel) drawCancelZone(c, cancel); // par-dessus tout : c'est une consigne
   }
 
   drawCart(c, m, p, t) {

@@ -1,3 +1,5 @@
+// RETIRÉ des nouvelles parties (config/addons.json › retired) : presque toujours un malus. Module
+// conservé pour finir les parties commencées avec.
 // Add-on « Double » : une carte ×2 visible double la valeur des autres cartes de sa colonne.
 
 export default {

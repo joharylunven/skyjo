@@ -356,3 +356,111 @@
   justify-content: center;
   text-align: center;
 }
+
+/* ------------------------------------------------------------ à 3 : deux adversaires côte à côte */
+
+.trio {
+  --gap-o: 4px;
+  --opp-w: min(calc((var(--H) * 0.3 - 2 * var(--gap-o)) / 3 * 0.8), calc(((var(--W) - 32px - 12px) / 2 - 16px - 3 * var(--gap-o)) / 4), 54px);
+  --my-w: min(calc((var(--H) * 0.49 - 2 * var(--gap-m)) / 3 * 0.8), calc((var(--W) - 40px - 3 * var(--gap-m)) / 4), 96px);
+}
+.opps {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  width: 100%;
+}
+.trio .opp {
+  min-width: 0;
+  padding: 6px 4px;
+  border: 2px solid transparent;
+  border-radius: 14px;
+}
+.trio .opp::before {
+  content: none;
+}
+.trio .opp .card.face .value {
+  font-weight: 700;
+  font-size: calc(var(--w) * 0.48);
+}
+.trio .opp .card .emoji {
+  display: none;
+}
+.trio .opp .player-head {
+  gap: 5px;
+  font-size: 0.82rem;
+}
+.trio .opp .badge {
+  border: 0;
+  padding: 0;
+  font-size: 0.8rem;
+}
+.trio .ptotal {
+  color: var(--ink);
+  font-weight: 700;
+}
+/* joueur actif : cadre et nom en couleur */
+.trio .opp.active {
+  border-color: var(--accent);
+  background: rgb(91 140 255 / 0.14);
+}
+.trio .side.active .pname {
+  color: #9dbbff;
+}
+.trio .mine .player-head {
+  padding: 2px 14px;
+  border: 2px solid transparent;
+  border-radius: 99px;
+}
+.trio .mine.active .player-head {
+  border-color: var(--accent);
+  background: rgb(91 140 255 / 0.18);
+}
+.podium {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.podium li {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  text-align: left;
+}
+.podium li.me {
+  outline: 1px solid var(--ink-dim);
+}
+.medal {
+  font-size: 1.3rem;
+}
+
+/* ------------------------------------------------------------ règles : cartes spéciales */
+
+.sheet h3 {
+  margin: 4px 0 0;
+  font-size: 1rem;
+}
+.specials {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.special {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.special .card {
+  --w: 44px;
+}
+.special p {
+  margin: 0;
+  font-size: 0.92rem;
+}

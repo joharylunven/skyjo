@@ -315,6 +315,17 @@ input.pin {
 
 /* --- nouvelle partie */
 
+.seats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.seats .on {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+}
+
 .opponents {
   display: flex;
   flex-wrap: wrap;

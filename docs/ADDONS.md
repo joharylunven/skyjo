@@ -99,7 +99,7 @@ ui: {
 
 `picks` peut être vide : le bouton envoie alors directement `build([])`.
 Avec `auto: true`, il n'y a pas de bouton : le mode sélection s'ouvre tout seul dès que `when(view)`
-est vrai (c'est ainsi que fonctionne le coup d'œil des cartes 13).
+est vrai (c'est ainsi que fonctionne le coup d'œil des cartes Œil).
 
 ## Activer un add-on
 
@@ -109,6 +109,11 @@ est vrai (c'est ainsi que fonctionne le coup d'œil des cartes 13).
 3. Ajoutez le fichier dans la liste `PRECACHE` de `public/sw.js` pour le mode hors-ligne.
 4. Écrivez un test dans `tests/` (voir `tests/addons.test.js`).
 
+Pour retirer un add-on sans casser les parties en cours, déplacez-le de `available` vers `retired`.
+
+Les règles affichées en jeu listent les cartes spéciales de la partie : dessin (`ui.faces`), `name` et
+`description` (ou `ui.rule(view)` → `{ name, text }` pour un texte propre à une partie).
+
 Au lancement d'une partie, on coche les add-ons voulus dans le menu de la salle de jeux.
 
 ## Les add-ons fournis
@@ -117,14 +122,17 @@ Activés par défaut :
 
 - **etoile** : cartes ★ valant 20 ; `matchKey` renvoie `'*'`, donc une Étoile visible complète
   n'importe quelle colonne.
-- **coup-oeil** : poser ou retourner un 13 donne un coup d'œil secret (`onSwap`/`onReveal` +
+- **coup-oeil** : poser ou retourner une carte Œil (10 points) donne un coup d'œil secret (`onSwap`/`onReveal` +
   action `coup-oeil:look` jouable hors de son tour). `viewState` ne renvoie à chaque joueur que
   ses propres informations : exemple de donnée secrète par joueur.
 
-Exemples désactivés par défaut :
+Proposé, non coché par défaut :
 
 - **joker** : cartes valant 0 ; un Joker visible peut une fois par tour, avant de piocher, échanger
   sa place avec n'importe quelle autre carte de sa grille (action `joker:move`, sans fin de tour).
+Retirés des nouvelles parties (liste `retired` de `config/addons.json`), chargés pour finir les parties
+commencées avec :
+
 - **double** : cartes ×2 valant 0 ; visibles, elles doublent les autres cartes de leur colonne (`scoreCard`).
 - **spy** : piochée dans la pioche, la carte peut être jouée pour retourner une carte cachée
   au choix, chez soi ou chez l'adversaire (action `spy:play`, fin de tour).

@@ -26,6 +26,11 @@ export default {
 };
 ```
 
+Champs facultatifs : `maxPlayers: 3` (propose 2 ou 3 joueurs et le salon avec lien ; `create` reçoit
+alors 2 ou 3 `players`), `coop: true` (jeu en équipe ; `result: { coop: true, winners: [tous] ou [],
+scores: {}, summary }`).
+Côté page, un jeu à 3 affiche `lobbyScreen()` de `/shared/lobby.js` tant que `view` vaut `null`.
+
 Règles d'or :
 - `act` ne modifie jamais l'état reçu (copier d'abord) et doit être déterministe : utilisez `seed`
   pour le hasard, pas `Math.random()`.

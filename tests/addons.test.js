@@ -14,12 +14,11 @@ beforeEach(() => {
   [joker, double, spy].forEach(registerAddon);
 });
 
-test('config/addons.json : les exemples Joker, Double et Espion sont désactivés par défaut', () => {
+test('config/addons.json : Joker proposé mais pas coché ; Double et Espion retirés des nouvelles parties', () => {
   const addons = readJson('../public/skyjojo/config/addons.json');
-  for (const id of ['joker', 'double', 'spy']) {
-    assert.ok(addons.available.includes(id));
-    assert.ok(!addons.enabled.includes(id));
-  }
+  assert.deepEqual(addons.available, ['etoile', 'coup-oeil', 'joker']);
+  assert.ok(!addons.enabled.includes('joker'));
+  assert.deepEqual(addons.retired, ['double', 'spy']); // chargés pour les parties déjà commencées
 });
 
 test('add-on inconnu refusé à la création', () => {
@@ -163,4 +162,25 @@ test('Espion : ne peut pas être joué s’il vient de la défausse', () => {
   s.discard.push({ id: 9000, kind: 'spy', value: 0 });
   s = act(s, { type: 'takeDiscard' }, 'p0');
   assert.match(applyAction(s, { type: 'spy:play', target: 1, index: 0 }, 'p0').error.message, /pioche/);
+});
+
+test('Espion : la carte révélée chez l’autre peut compléter sa colonne, retirée tout de suite', () => {
+  let s = toPlay(newGame({ addons: ['spy'] }), 0);
+  setGrid(s, 1, [7, 1, 2, 3, 7, 5, 6, 8, 7, 9, 10, 11], [true, false, false, false, true, ...Array(7).fill(false)]);
+  s.deck.push({ id: 9000, kind: 'spy', value: 0 });
+  s = act(s, { type: 'drawDeck' }, 'p0');
+  s = act(s, { type: 'spy:play', target: 1, index: 8 }, 'p0');
+  assert.deepEqual([0, 4, 8].map((i) => s.players[1].grid[i]), [null, null, null]);
+  assert.equal(s.log.at(-1).card.value, 7);
+});
+
+test('Joker : s’il vide toute la grille en se déplaçant, le tour se termine (pas de blocage)', () => {
+  let s = toPlay(newGame({ addons: ['joker'] }), 0);
+  const J = { kind: 'joker', value: 0 };
+  // colonnes 2 et 3 déjà éliminées ; échanger 1 et 8 complète les deux colonnes restantes
+  setGrid(s, 0, [J, J, null, null, J, 5, null, null, 5, 5, null, null], true);
+  s = act(s, { type: 'joker:move', from: 1, to: 8 }, 'p0');
+  assert.ok(s.players[0].grid.every((x) => x === null));
+  assert.equal(s.finisher, 0);
+  assert.equal(s.turn, 1);
 });

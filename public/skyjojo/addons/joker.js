@@ -6,7 +6,7 @@ export default {
   id: 'joker',
   name: 'Joker',
   description:
-    'Ajoute des Jokers valant 0. Un Joker visible dans votre grille peut, une fois par tour et avant de piocher, échanger sa place avec n’importe laquelle de vos cartes.',
+    'Vaut 0. Une fois par tour, avant de piocher, un Joker visible peut échanger sa place avec une autre de vos cartes, même cachée : pratique pour compléter une colonne.',
 
   modifyDeck(deck, ctx) {
     const count = ctx.options.count ?? 4;
@@ -41,7 +41,7 @@ export default {
 
   ui: {
     faces: {
-      joker: { label: '★', emoji: '🃏', bg: '#c084fc', bg2: '#6b21a8', fg: '#ffffff' },
+      joker: { label: 'J', name: 'Joker', emoji: '🃏', bg: '#c084fc', bg2: '#6b21a8', fg: '#ffffff' },
     },
     actions: [
       {

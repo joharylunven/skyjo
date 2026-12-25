@@ -1,7 +1,7 @@
 # Jojo Arcade
 
-Salle de jeux **à deux, à distance**, auto-hébergée sur un homelab. Jeux : **Skyjojo** (le jeu
-des 12 cartes), **Sushi maritime** (la bataille navale aux sushis), le **Minigolf** malgache et la **Pétanque à
+Salle de jeux **à deux ou trois, à distance**, auto-hébergée sur un homelab. Jeux : **Skyjojo** (le jeu
+des 12 cartes, à 2 ou 3), **Chavanames** (indices en équipe, à 2 ou 3), **Sushi maritime** (la bataille navale aux sushis), le **Minigolf** malgache et la **Pétanque à
 Quiberon**. Chacun l'installe sur son iPhone comme une appli, choisit son jeu dans le
 menu, et les scores, victoires et historiques sont conservés sur le serveur.
 
@@ -23,19 +23,45 @@ iPhone B ──┘  (Tailscale Funnel)   └── public/ : accueil + un dossie
 
 ## Skyjojo
 
-163 cartes : -2 ×5, -1 ×10, 0 ×15, 1 à 12 ×10, plus **-4** ×1, **13** ×10 et **Étoile ★** ×2.
+157 cartes : -2 ×5, -1 ×10, 0 ×15, 1 à 12 ×10, plus **-4** ×1, **Œil 👁** ×4 et **Étoile ★** ×2.
 Grille de 4 × 3 cartes cachées, on en retourne 2, la plus grande somme commence. À son tour :
 piocher (puis échanger, ou défausser et retourner une carte) ou prendre la défausse (puis échanger).
 Trois cartes identiques visibles dans une colonne disparaissent. Quand un joueur a tout retourné,
 l'autre joue un dernier tour ; s'il n'a pas le score strictement le plus bas, son score positif est
 doublé. Partie terminée au seuil choisi (100 par défaut) : le plus petit total gagne.
 
-- **13** : poser ou retourner un 13 dans sa grille permet de regarder en secret une de ses cartes
-  cachées (pastille visible pour soi seul).
+- **Œil 👁** (10 points) : le poser ou le retourner dans sa grille permet de regarder en secret une de
+  ses cartes cachées (pastille visible pour soi seul). Il remplace les dix cartes 13 d'avant ; les
+  parties commencées avec les 13 les gardent jusqu'au bout.
 - **Étoile ★** : complète n'importe quelle colonne ; 20 points si elle reste en jeu.
-- Options au lancement : seuil de fin, cartes spéciales (Étoile, 13, et trois variantes : Joker,
-  Double, Espion). Cartes et couleurs : `public/skyjojo/config/` ; règles spéciales :
+- **Joker** (0 point, à cocher) : une fois par tour, avant de piocher, il échange sa place avec une
+  autre carte de sa grille.
+- Options au lancement : 2 ou 3 joueurs, seuil de fin, cartes spéciales. Double et Espion sont retirés
+  (`retired` dans `config/addons.json` : chargés seulement pour finir les parties qui les utilisent). Cartes et couleurs : `public/skyjojo/config/` ; règles spéciales :
   `public/skyjojo/addons/` (voir [docs/ADDONS.md](docs/ADDONS.md)).
+
+### À 3
+
+- À la création : « 3 joueurs ». Avec deux adversaires choisis, la partie commence tout de suite ; sinon
+  un **salon** s'ouvre, et son lien (le même pour tous) permet de prendre les places libres.
+- La plus haute somme commence, tirage au sort entre ex æquo ; ensuite, celui qui a fermé la manche
+  commence la suivante. Quand un joueur a tout retourné, les deux autres jouent encore un tour.
+- **Chacun son tour, quand il veut** : comme à 2, pas besoin d'être connectés en même temps. Une
+  notification prévient quand c'est à soi ; en revenant, on retrouve sa place et sa grille.
+- Les parties à 3 sont comptées à part (« À plusieurs »), pas dans les face à face.
+
+## Chavanames 🕵️
+
+Jeu d'indices **coopératif** à 2 ou 3, pensé pour le téléphone : 20 mots en grosses cases (4 × 5).
+Chacun a sa **clé secrète** sur les mêmes mots : des verts à faire deviner et deux pièges 💀. À tour de
+rôle, on donne un indice (un mot + un nombre) pour sa clé et les autres devinent. Il faut trouver les
+12 verts, toutes clés confondues, avant de manquer d'indices (9, 8 ou 6 selon la difficulté).
+
+- Vert : on continue ou on s'arrête. Neutre : le tour passe. Piège : perdu.
+- Il faut toucher un mot **puis** valider. À 3, un mot n'est révélé que si les deux devineurs proposent
+  le même (la proposition de l'autre s'affiche sur la case).
+- L'indice est refusé s'il est sur la grille ou de la même famille. Pas besoin d'être connectés ensemble.
+- Moteur : `public/chavanames/engine.js`, mots : `public/chavanames/words.js`.
 
 ## Sushi maritime 🍣
 
@@ -76,6 +102,8 @@ papillons comètes) et le drapeau malgache sur chaque trou :
   la puissance), relâcher. On joue chacun son tour sur le même trou ; eau = +1 coup et retour ;
   balle ramassée au bout de 6 coups (compte 7). Le meilleur du trou commence le suivant ; le plus
   petit total gagne.
+- **Annuler un tir** (minigolf et pétanque) : ramener le doigt sur la balle ; un cercle rouge apparaît en
+  s'en approchant, et relâcher dedans ne joue rien (`public/shared/aim.js`).
 - **Parcours** : grand tour (8 trous), balade (4 au hasard) ou express (2 au hasard).
 - **Contre un robot** : dans « Adversaire », choisir **Rakoto 🤖** (bon joueur, environ 16 coups sur
   le grand tour pour un par de 24) ou **Rakoto Champion 👑** (environ 11, presque imbattable).
@@ -99,13 +127,17 @@ Tête-à-tête, 3 boules chacun, partie en 13 (ou 7) points, sur quatre terrains
 | La Côte Sauvage | sable | galets et algues qui freinent, rochers |
 | Les pontons de Port Haliguen | planches | annexe de bateau, table de crêperie, carré de sable |
 
-- **Lancer** : poser le doigt, tirer en arrière, relâcher. La croix montre où la boule retombe, le
-  rond où elle devrait s’arrêter. **🎯 Pointer** (elle vole puis roule) ou **💥 Tirer** (elle frappe
+- **Lancer** : poser le doigt, tirer en arrière, relâcher. Le petit halo montre où la boule
+  retombe, le grand la zone où elle a de bonnes chances de s’arrêter (plus large quand on lance loin). **🎯 Pointer** (elle vole puis roule) ou **💥 Tirer** (elle frappe
   fort : carreau si elle prend la place de la boule visée).
 - Règles de la pétanque : le lanceur du cochonnet joue la première boule, puis joue toujours celui
   qui n’a pas le point ; une boule hors du terrain est morte ; le gagnant de la mène marque une
-  boule par boule mieux placée que la meilleure adverse et relance le cochonnet. Le sable dévie
-  très légèrement chaque lancer (tiré au sort par le serveur).
+  boule par boule mieux placée que la meilleure adverse et relance le cochonnet. 
+- **Part d’incertitude** : la main tremble, la boule rebondit de travers et serpente selon le sol.
+  Des gravillons 🪨, coquillages 🐚 (ils dévient) et brindilles 🌿 (elles freinent ou retiennent) sont semés
+  à chaque mène ; une boule en l’air passe au-dessus. Tout est tiré au sort par le serveur, qui n’envoie
+  jamais la graine du hasard. Réglages en haut de `public/petanque/engine.js` (`WOBBLE`, `BOUNCE`,
+  `HAND`, `LENGTH`, `ROLL`) et dans `scatterDebris`.
 - Annonces : biberon 🍼, carreau 💥, casquette 🧢, Fanny 💋… Décor animé : goélands qui picorent et
   s’envolent, baigneur en marinière qui prend des coups de soleil, cerf-volant, drapeau breton,
   voiliers, chalutier, phare de Port Maria, stands de caramels, crêpes et chocolats.

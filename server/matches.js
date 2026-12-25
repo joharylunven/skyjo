@@ -50,34 +50,64 @@ export class Matches {
     return m;
   }
 
-  create({ game: gameId, opponent, options }, creatorId) {
+  /** Distribue la partie : tous les joueurs sont là. */
+  _deal(match) {
+    const game = this.games.get(match.game);
+    const players = match.players.map((id) => ({ id, name: this.auth.getProfile(id).name }));
+    match.state = game.create({ players, options: match.options, seed: randomBytes(12).toString('hex') });
+    match.status = 'active';
+  }
+
+  /**
+   * Nouvelle partie. À 2 : `opponent`. À 3 : `seats: 3` et `opponents` (0 à 2 profils) ; s'il reste
+   * des places libres, la partie attend dans un salon que quelqu'un la rejoigne avec le lien.
+   */
+  create({ game: gameId, opponent, opponents, seats, options }, creatorId) {
     const game = this.games.get(gameId);
     if (!game) throw new MatchError(400, 'unknown_game', 'Jeu inconnu.');
-    const other = this.auth.getProfile(opponent);
-    if (!other || other.id === creatorId) throw new MatchError(400, 'bad_opponent', 'Choisissez un adversaire.');
-    if (other.bot && other.game !== game.id) throw new MatchError(400, 'bad_opponent', 'Ce robot ne joue pas à ce jeu.');
-    const players = [creatorId, other.id].map((id) => ({ id, name: this.auth.getProfile(id).name }));
+    const ids = Array.isArray(opponents) ? opponents : [opponent];
+    const size = seats === undefined ? ids.length + 1 : Number(seats);
+    if (!Number.isInteger(size) || size < 2 || size > (game.maxPlayers ?? 2)) throw new MatchError(400, 'bad_seats', 'Ce jeu ne se joue pas à ce nombre de joueurs.');
+    const others = ids.map((id) => this.auth.getProfile(id));
+    if (others.some((p) => !p || p.id === creatorId) || new Set(ids).size !== ids.length || ids.length > size - 1 || (size === 2 && !ids.length))
+      throw new MatchError(400, 'bad_opponent', 'Choisissez un adversaire.');
+    if (others.some((p) => p.bot && p.game !== game.id)) throw new MatchError(400, 'bad_opponent', 'Ce robot ne joue pas à ce jeu.');
     const clean = game.cleanOptions ? game.cleanOptions(options) : options ?? {};
     const match = {
       id: randomBytes(5).toString('hex'),
       game: game.id,
-      players: players.map((p) => p.id),
+      players: [creatorId, ...ids],
+      seats: size,
       options: clean,
-      state: game.create({ players, options: clean, seed: randomBytes(12).toString('hex') }),
-      status: 'active',
+      state: null,
+      status: 'lobby',
       result: null,
       createdBy: creatorId,
       createdAt: Date.now(),
       updatedAt: Date.now(),
       rev: 0,
     };
+    if (match.players.length === size) this._deal(match);
     this.all.push(match);
     this._changed(match, [{ type: 'deal', round: 1 }], { actor: creatorId, awaitingBefore: [], created: true });
     return match;
   }
 
+  /** Prend une place libre du salon ; la partie commence dès que tout le monde est là. */
+  join(id, profileId) {
+    const match = this.get(id);
+    if (!match) throw new MatchError(404, 'not_found', 'Partie introuvable.');
+    if (match.players.includes(profileId)) return match;
+    if (match.status !== 'lobby') throw new MatchError(409, 'full', 'Trop tard : la partie est complète.');
+    match.players.push(profileId);
+    if (match.players.length === match.seats) this._deal(match);
+    this._changed(match, [{ type: 'deal', round: 1 }], { actor: profileId, awaitingBefore: [], joined: true });
+    return match;
+  }
+
   act(id, profileId, action) {
     const match = this._require(id, profileId);
+    if (match.status === 'lobby') throw new MatchError(409, 'lobby', 'La partie n’a pas encore commencé.');
     if (match.status !== 'active') throw new MatchError(409, 'over', 'Cette partie est terminée.');
     const game = this.games.get(match.game);
     const awaitingBefore = this.awaiting(match);
@@ -96,7 +126,13 @@ export class Matches {
 
   abandon(id, profileId) {
     const match = this._require(id, profileId);
-    if (match.status !== 'active') return match;
+    if (match.status === 'lobby' && profileId !== match.createdBy) {
+      // un invité libère simplement sa place
+      match.players = match.players.filter((p) => p !== profileId);
+      this._changed(match, [], { actor: profileId });
+      return match;
+    }
+    if (!['active', 'lobby'].includes(match.status)) return match;
     const awaitingBefore = this.awaiting(match);
     match.status = 'abandoned';
     match.abandonedBy = profileId;
@@ -105,25 +141,36 @@ export class Matches {
     return match;
   }
 
+  /** Vue filtrée du joueur ; null tant que la partie attend dans son salon (ouvert à qui a le lien). */
   view(id, profileId) {
+    if (this.get(id)?.status === 'lobby') return null;
     const match = this._require(id, profileId);
+    if (!match.state) return null; // salon annulé
     return this.games.get(match.game).view(match.state, profileId);
   }
 
   /** Résumé d'une partie vu par un joueur (pour l'accueil et l'en-tête du jeu). */
   summary(match, profileId) {
     const game = this.games.get(match.game);
-    const st = match.status === 'active' ? game.status(match.state) : { awaiting: [], label: match.status === 'abandoned' ? 'Abandonnée' : 'Terminée' };
-    const opponentId = match.players.find((p) => p !== profileId);
+    const seats = match.seats ?? match.players.length;
+    const labels = { lobby: `Salon · ${match.players.length}/${seats} joueurs`, abandoned: 'Abandonnée' };
+    const st = match.status === 'active' ? game.status(match.state) : { awaiting: [], label: labels[match.status] ?? 'Terminée' };
+    const opponentIds = match.players.filter((p) => p !== profileId);
+    const opponentId = opponentIds[0];
     return {
       id: match.id,
       game: match.game,
       gameName: game.name,
       path: game.path,
       emoji: game.emoji,
+      coop: !!game.coop,
       status: match.status,
       players: match.players.map((p) => this.auth.publicProfile(this.auth.getProfile(p))),
       opponent: this.auth.publicProfile(this.auth.getProfile(opponentId)),
+      opponents: opponentIds.map((p) => this.auth.publicProfile(this.auth.getProfile(p))),
+      seats,
+      createdBy: match.createdBy,
+      awaiting: st.awaiting,
       yourTurn: st.awaiting.includes(profileId),
       theirTurn: st.awaiting.includes(opponentId),
       label: st.label,
@@ -143,11 +190,23 @@ export class Matches {
       .map((m) => this.summary(m, profileId));
   }
 
-  /** Bilan face à chaque adversaire, par jeu, et historique des parties terminées. */
+  /**
+   * Bilan face à chaque adversaire, par jeu, et historique des parties terminées. Les parties à 3 et
+   * les jeux en équipe n'ont pas de face à face : ils sont comptés à part (`groups`).
+   */
   stats(profileId) {
     const finished = this.all.filter((m) => m.status === 'finished' && m.players.includes(profileId));
     const rivals = new Map();
+    const groups = new Map();
     for (const m of finished) {
+      if (m.players.length > 2 || m.result?.coop) {
+        const key = `${m.game}:${m.players.length}`;
+        const g = groups.get(key) ?? { game: m.game, gameName: this.games.get(m.game)?.name ?? m.game, players: m.players.length, coop: !!m.result?.coop, played: 0, wins: 0 };
+        g.played += 1;
+        if (m.result?.winners?.includes(profileId)) g.wins += 1;
+        groups.set(key, g);
+        continue;
+      }
       const opp = m.players.find((p) => p !== profileId);
       const r = rivals.get(opp) ?? { opponent: this.auth.publicProfile(this.auth.getProfile(opp)), played: 0, wins: 0, losses: 0, draws: 0, byGame: {} };
       const g = (r.byGame[m.game] ??= { game: m.game, gameName: this.games.get(m.game)?.name ?? m.game, played: 0, wins: 0, losses: 0, draws: 0 });
@@ -163,6 +222,6 @@ export class Matches {
       .sort((a, b) => b.finishedAt - a.finishedAt)
       .slice(0, 50)
       .map((m) => this.summary(m, profileId));
-    return { rivals: [...rivals.values()].map((r) => ({ ...r, byGame: Object.values(r.byGame) })), history };
+    return { rivals: [...rivals.values()].map((r) => ({ ...r, byGame: Object.values(r.byGame) })), groups: [...groups.values()], history };
   }
 }

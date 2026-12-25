@@ -5,8 +5,9 @@ import skyjojo from './skyjojo.js';
 import bataille from './bataille.js';
 import minigolf from './minigolf.js';
 import petanque from './petanque.js';
+import chavanames from './chavanames.js';
 
-const MODULES = [skyjojo, bataille, minigolf, petanque];
+const MODULES = [skyjojo, bataille, minigolf, petanque, chavanames];
 
 export async function loadGames() {
   const games = new Map();
@@ -19,5 +20,5 @@ export async function loadGames() {
 
 /** Description publique d'un jeu pour le menu d'accueil. */
 export function describeGame(g) {
-  return { id: g.id, name: g.name, description: g.description, emoji: g.emoji, color: g.color, path: g.path, options: g.options };
+  return { id: g.id, name: g.name, description: g.description, emoji: g.emoji, color: g.color, path: g.path, options: g.options, maxPlayers: g.maxPlayers ?? 2, coop: !!g.coop };
 }

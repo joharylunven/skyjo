@@ -15,7 +15,12 @@ export const DEFAULT_RULES = {
   finisherMultiplier: 2, // pénalité du joueur qui finit sans avoir le score strictement le plus bas
   finalColumnCheck: true, // retirer aussi les colonnes complétées par le retournement final
   logSize: 30,
+  starterTie: 'high', // égalité au départ : 'high' = plus haute carte puis tirage ; 'draw' = tirage au sort direct
+  nextStarter: 'sum', // manches suivantes : 'sum' = plus grande somme ; 'finisher' = celui qui a fermé la précédente
 };
+
+/** Règles propres aux parties à 3 (à 2, rien ne change). */
+export const THREE_PLAYER_RULES = { starterTie: 'draw', nextStarter: 'finisher' };
 
 export const ERRORS = {
   bad_action: 'Action invalide.',
@@ -30,6 +35,7 @@ export const ERRORS = {
   setup_done: 'Vous avez déjà retourné vos cartes de départ.',
   discard_empty: 'La défausse est vide.',
   deck_empty: 'Plus aucune carte à piocher.',
+  grid_empty: 'Votre grille est vide : piochez, puis défaussez.',
   must_swap: 'Une carte prise sur la défausse doit être échangée.',
   addon_rule: 'Action refusée par un add-on.',
   internal: 'Erreur interne du moteur.',
@@ -165,6 +171,7 @@ function pushLog(s, entry) {
 // Manches
 
 function startRound(s, ctx) {
+  const opener = s.rules.nextStarter === 'finisher' ? s.finisher : null; // celui qui a fermé la manche d'avant
   s.round += 1;
   let deck = buildDeck(s.deckSpec);
   for (const addon of activeAddons(s)) {
@@ -179,6 +186,7 @@ function startRound(s, ctx) {
   s.deck = deck;
   s.discard = [top];
   Object.assign(s, { phase: 'setup', turn: null, step: null, drawn: null, finisher: null, lastTurns: 0, lastRound: null });
+  if (opener !== null) s.opener = opener;
   ctx.emit({ type: 'deal', round: s.round });
   pushLog(s, { t: 'round', card: top });
   runHook(s, ctx, 'onSetup', {});
@@ -189,7 +197,13 @@ function chooseStarter(s, ctx) {
   const sums = visible.map((v) => v.reduce((a, b) => a + b, 0));
   const best = Math.max(...sums);
   let candidates = sums.map((v, i) => (v === best ? i : -1)).filter((i) => i >= 0);
-  if (candidates.length > 1) {
+  let why; // raison affichée dans l'historique (absente : plus grande somme)
+  if (Number.isInteger(s.opener)) {
+    candidates = [s.opener];
+    why = 'finisher';
+  } else if (candidates.length > 1 && s.rules.starterTie === 'draw') {
+    why = 'tie';
+  } else if (candidates.length > 1) {
     const highs = candidates.map((i) => Math.max(...visible[i]));
     const top = Math.max(...highs);
     candidates = candidates.filter((_, k) => highs[k] === top);
@@ -197,7 +211,7 @@ function chooseStarter(s, ctx) {
   const starter = candidates.length === 1 ? candidates[0] : candidates[ctx.rng.int(candidates.length)];
   Object.assign(s, { phase: 'play', turn: starter, step: 'draw', turnCount: s.turnCount + 1 });
   ctx.emit({ type: 'start', player: starter, sums });
-  pushLog(s, { t: 'start', p: starter, sums });
+  pushLog(s, { t: 'start', p: starter, sums, ...(why ? { why } : {}) });
 }
 
 function endTurn(s, p, ctx) {
@@ -348,6 +362,7 @@ function drawDeck(s, a, p, ctx) {
 function takeDiscard(s, a, p, ctx) {
   requirePlay(s, p, 'draw');
   if (s.discard.length === 0) throw new RuleError('discard_empty');
+  if (!s.players[p].grid.some(Boolean)) throw new RuleError('grid_empty'); // elle ne pourrait être posée nulle part
   const card = s.discard.pop();
   s.drawn = { card, from: 'discard' };
   s.step = 'decide';
@@ -415,6 +430,8 @@ function addonHandler(s, type) {
     const err = def.validate?.(s, a, hctx);
     if (err) throw new RuleError('addon_rule', err);
     def.apply(s, a, hctx);
-    if (def.endsTurn) endTurn(s, p, ctx);
+    // une action qui vide la grille (dernières colonnes éliminées) termine aussi le tour : plus rien à jouer
+    const emptied = s.phase === 'play' && s.turn === p && !s.players[p].grid.some(Boolean);
+    if (def.endsTurn || emptied) endTurn(s, p, ctx);
   };
 }

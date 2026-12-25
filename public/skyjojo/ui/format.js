@@ -11,7 +11,7 @@ export function formatLog(entry, view, modules) {
     case 'reveal':
       return `${name(entry.p)} retourne un ${label(entry.card)}`;
     case 'start':
-      return `${name(entry.p)} commence (plus grande somme)`;
+      return `${name(entry.p)} commence (${{ finisher: 'a fermé la manche précédente', tie: 'tirage au sort entre ex æquo' }[entry.why] ?? 'plus grande somme'})`;
     case 'draw':
       return entry.from === 'deck' ? `${name(entry.p)} pioche un ${label(entry.card)}` : `${name(entry.p)} prend le ${label(entry.card)} de la défausse`;
     case 'swap':
@@ -23,7 +23,7 @@ export function formatLog(entry, view, modules) {
     case 'column':
       return `${name(entry.p)} élimine une colonne de ${label(entry.card)} !`;
     case 'finish':
-      return `${name(entry.p)} a tout retourné : dernier tour !`;
+      return `${name(entry.p)} a tout retourné : dernier tour${view.players.length > 2 ? ' pour les deux autres' : ''} !`;
     case 'reshuffle':
       return 'La défausse est remélangée dans la pioche';
     case 'roundEnd':

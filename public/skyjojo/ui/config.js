@@ -14,7 +14,8 @@ export async function loadConfig() {
   const [game, cards, addons] = await Promise.all([json('config/game.json'), json('config/cards.json'), json('config/addons.json')]);
   const modules = {};
   await Promise.all(
-    addons.available.map(async (id) => {
+    // les cartes retirées restent chargées : des parties commencées avec peuvent être en cours
+    [...addons.available, ...(addons.retired ?? [])].map(async (id) => {
       try {
         const mod = await import(url(`addons/${id}.js`));
         modules[id] = registerAddon(mod.default);

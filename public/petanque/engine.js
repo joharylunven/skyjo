@@ -4,8 +4,11 @@
 // Tête-à-tête, 3 boules chacun, partie en 13 points. Une mène : le joueur qui commence lance le
 // cochonnet puis sa première boule ; ensuite joue toujours celui qui n'a pas le point (tant qu'il
 // a des boules). Le gagnant de la mène marque une boule par boule mieux placée que la meilleure
-// adverse, et relance le cochonnet. Le sable de Quiberon n'est jamais tout à fait plat : chaque
-// lancer dévie un tout petit peu (tiré au sort par le serveur, identique pour les deux joueurs).
+// adverse, et relance le cochonnet.
+//
+// Rien n'est jamais tout à fait sûr : la main tremble un peu, la boule rebondit de travers, le sol la
+// fait serpenter, et des gravillons, coquillages et brindilles (visibles, semés à chaque mène) la
+// dévient ou la freinent. Tout est tiré au sort par le serveur ; la page n'en voit que le résultat.
 
 import { TERRAINS, terrainById, COCHONNET_ZONE } from './terrains.js';
 
@@ -18,6 +21,14 @@ export const SAMPLE_HZ = 30;
 
 const DT = 1 / 240;
 const FRICTION = { sand: 72, wet: 44, paves: 30, deck: 34, algues: 160, galets: 125 };
+/** Serpentement en roulant (radians par unité parcourue) et rebond de travers (radians), selon le sol. */
+const WOBBLE = { sand: 0.013, wet: 0.009, paves: 0.012, deck: 0.007, algues: 0.03, galets: 0.06 };
+const BOUNCE = { sand: 0.04, wet: 0.03, paves: 0.06, deck: 0.035, algues: 0.05, galets: 0.16 };
+/** Précision du lancer : écart-type de l'angle (radians), de la longueur et du roulement (fractions). */
+const HAND = { pointer: 0.014, cochonnet: 0.014, tirer: 0.025 };
+const LENGTH = 0.024;
+const ROLL = 0.08;
+const FLIGHT = { pointer: 0.55, cochonnet: 0.6, tirer: 0.95 };
 const MASS = { boule: 1, cochonnet: 0.3 };
 const REST_BALLS = 0.82;
 const REST_WALL = 0.35;
@@ -61,14 +72,82 @@ const round = (v) => Math.round(v * 100) / 100;
 /** Distance que parcourt un lancer de puissance p (0..1). */
 export const throwDistance = (p) => 12 + p * 128;
 
-/** Dérive pseudo-aléatoire du terrain pour le lancer n° k (reproductible). */
-export function terrainDrift(seed, k) {
-  let s = (seedInt(seed) ^ Math.imul(k + 1, 2654435761)) >>> 0;
-  const r = () => ((s = (Math.imul(s ^ (s >>> 15), 2246822519) + 0x9e3779b9) >>> 0) / 4294967296);
-  // somme de 3 uniformes : à peu près gaussien, borné
-  const g = () => (r() + r() + r() - 1.5) / 0.5;
-  return { angle: g(), dist: g() };
+/** Part du trajet faite en l'air. */
+export const flightShare = (mode) => FLIGHT[mode] ?? FLIGHT.pointer;
+
+/** Zone où la boule a de bonnes chances de s'arrêter (demi-axes, ± 1 écart-type) : pour dessiner la visée. */
+export function aimSpread(power, mode, ground = 'sand') {
+  const D = throwDistance(power);
+  const roll = mode === 'tirer' ? 0 : D * (1 - flightShare(mode));
+  return {
+    along: Math.hypot(D * LENGTH, roll * ROLL),
+    across: Math.hypot(D * (HAND[mode] ?? HAND.pointer), roll * (BOUNCE[ground] ?? BOUNCE.sand), roll * (WOBBLE[ground] ?? WOBBLE.sand) * Math.sqrt(roll / 3)),
+  };
 }
+
+function makeRand(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+// somme de 3 uniformes : à peu près gaussien (écart-type 1), borné à ± 3
+const bell = (r) => (r() + r() + r() - 1.5) / 0.5;
+
+/** Hasard du lancer n° k (reproductible côté serveur). `rough` : graine des petits accidents du sol. */
+export function terrainDrift(seed, k) {
+  const r = makeRand(seedInt(`${seed}:lancer:${k}`));
+  return { angle: bell(r), dist: bell(r), bounce: bell(r), roll: bell(r), rough: Math.floor(r() * 4294967296) };
+}
+
+/** Ce qui traîne par terre pour une mène : gravier | coquillage { x, y, r } ou brindille { x, y, a, l }. */
+export function scatterDebris(t, seed, mene) {
+  const r = makeRand(seedInt(`${seed}:sol:${mene}`));
+  const free = (x, y, m) =>
+    x > t.bounds.x0 + m && x < t.bounds.x1 - m && y > 30 && y < t.circle[1] - 18 && groundAt(t, x, y) !== 'flaque' &&
+    !(t.obstacles ?? []).some((o) => (o.poly ? inPoly(o.poly, x, y) || o.poly.some((p, i) => Math.hypot(...closestOnSeg(x, y, p, o.poly[(i + 1) % o.poly.length]).map((v, k) => v - [x, y][k])) < m) : Math.hypot(o.x - x, o.y - y) < o.r + m));
+  const spot = (m) => {
+    for (let i = 0; i < 40; i++) {
+      const x = t.bounds.x0 + r() * (t.bounds.x1 - t.bounds.x0);
+      const y = 36 + r() * 84;
+      if (free(x, y, m)) return [x, y];
+    }
+    return null;
+  };
+  const out = [];
+  const small = t.sea === 'top' || t.ground === 'sand' ? ['gravier', 'coquillage'] : ['gravier'];
+  // des gravillons en petits tas, qu'on peut choisir d'éviter, et quelques-uns isolés
+  const heaps = 4 + Math.floor(r() * 2);
+  for (let i = 0; i < heaps; i++) {
+    const c = spot(4);
+    if (!c) continue;
+    const n = 3 + Math.floor(r() * 3);
+    for (let k = 0; k < n; k++) {
+      const x = c[0] + bell(r) * 2.4;
+      const y = c[1] + bell(r) * 2.4;
+      if (free(x, y, 1.5)) out.push({ k: 'gravier', x: round(x), y: round(y), r: round(0.5 + r() * 0.35) });
+    }
+  }
+  for (let i = 0; i < 7; i++) {
+    const c = spot(2);
+    if (c) out.push({ k: small[Math.floor(r() * small.length)], x: round(c[0]), y: round(c[1]), r: round(0.6 + r() * 0.35) });
+  }
+  const twigs = 4 + Math.floor(r() * 3);
+  for (let i = 0; i < twigs; i++) {
+    const c = spot(4.5);
+    if (c) out.push({ k: 'brindille', x: round(c[0]), y: round(c[1]), a: round(r() * Math.PI), l: round(4.5 + r() * 3) });
+  }
+  return out;
+}
+
+/** Extrémités d'une brindille. */
+export const twigEnds = (d) => {
+  const [dx, dy] = [(Math.cos(d.a) * d.l) / 2, (Math.sin(d.a) * d.l) / 2];
+  return [[d.x - dx, d.y - dy], [d.x + dx, d.y + dy]];
+};
 
 function seedInt(seed) {
   let h = 2166136261;
@@ -81,16 +160,19 @@ function seedInt(seed) {
 /**
  * Lance une boule (ou le cochonnet) depuis le cercle.
  * balls : [{ id, kind: 'boule' | 'cochonnet', x, y }] déjà au sol.
- * Renvoie { ids, frames, balls (positions finales, morts exclus), dead: [ids], landing, hits }.
+ * debris : ce qui traîne au sol ; drift : le hasard du lancer (terrainDrift). Sans drift, sol parfait.
+ * Renvoie { ids, frames, balls (positions finales, morts exclus), dead: [ids], landing, hits, bumps }.
+ * bumps : [{ id, k, x, y, f }], boule passée sur un gravier, un coquillage ou une brindille (image f).
  * frames : [z, x0, y0, x1, y1, …] (null pour une boule morte), 30 images/s.
  */
-export function simulateThrow(terrain, balls, thrown, { angle, power, mode, drift = { angle: 0, dist: 0 } }) {
+export function simulateThrow(terrain, balls, thrown, { angle, power, mode, drift = {}, debris = [] }) {
   const t = terrain;
   const [cx, cy] = t.circle;
-  const dev = mode === 'tirer' ? 0.016 : 0.01;
-  const a = angle + drift.angle * dev;
-  const D = throwDistance(power) * (1 + drift.dist * 0.022);
-  const flightFrac = mode === 'tirer' ? 0.95 : mode === 'cochonnet' ? 0.6 : 0.55;
+  const a = angle + (drift.angle ?? 0) * (HAND[mode] ?? HAND.pointer);
+  const D = throwDistance(power) * (1 + (drift.dist ?? 0) * LENGTH);
+  const flightFrac = flightShare(mode);
+  const rough = drift.rough === undefined ? null : makeRand(drift.rough);
+  const rand = rough ?? (() => 0.5);
   const landing = { x: cx + Math.cos(a) * D * flightFrac, y: cy + Math.sin(a) * D * flightFrac };
   const r = thrown.kind === 'cochonnet' ? COCHONNET_R : BOULE_R;
   const all = [...balls.map((b) => ({ ...b, r: b.kind === 'cochonnet' ? COCHONNET_R : BOULE_R, vx: 0, vy: 0, alive: true })), { ...thrown, x: landing.x, y: landing.y, r, vx: 0, vy: 0, alive: true }];
@@ -128,10 +210,12 @@ export function simulateThrow(terrain, balls, thrown, { angle, power, mode, drif
   else if (groundAt(t, me.x, me.y) === 'flaque') kill(me, 'flaque');
   else {
     const ground = groundAt(t, me.x, me.y);
-    const rollDist = mode === 'tirer' ? 0 : D * (1 - flightFrac);
+    const rollDist = mode === 'tirer' ? 0 : D * (1 - flightFrac) * (1 + (drift.roll ?? 0) * ROLL);
     const speed = mode === 'tirer' ? 70 + 30 * power : Math.sqrt(2 * FRICTION[ground] * rollDist);
-    me.vx = Math.cos(a) * speed;
-    me.vy = Math.sin(a) * speed;
+    // un tir arrive à plat : il rebondit beaucoup moins de travers
+    const out = a + (drift.bounce ?? 0) * BOUNCE[ground] * (mode === 'tirer' ? 0.25 : 1);
+    me.vx = Math.cos(out) * speed;
+    me.vy = Math.sin(out) * speed;
   }
 
   // atterrissage pile sur une boule : c'est un choc direct (le carreau, quand c'est bien fait)
@@ -149,6 +233,41 @@ export function simulateThrow(terrain, balls, thrown, { angle, power, mode, drif
       me.y -= uy * back;
     }
   }
+
+  // gravillons et brindilles : un effet par passage, d'autant plus fort que la boule est lente ou légère
+  const bumps = [];
+  const twigs = debris.map((d) => (d.k === 'brindille' ? twigEnds(d) : null));
+  const touching = new Map(all.map((b) => [b, new Set()]));
+  const turn = (b, da, keep = 1) => {
+    const [c, s] = [Math.cos(da) * keep, Math.sin(da) * keep];
+    [b.vx, b.vy] = [b.vx * c - b.vy * s, b.vx * s + b.vy * c];
+  };
+  const onDebris = (b, sp) => {
+    const now = touching.get(b);
+    debris.forEach((d, i) => {
+      if (Math.abs(d.x - b.x) > 6 || Math.abs(d.y - b.y) > 6) return now.size && now.delete(i);
+      const [qx, qy] = twigs[i] ? closestOnSeg(b.x, b.y, ...twigs[i]) : [d.x, d.y];
+      const near = Math.hypot(qx - b.x, qy - b.y) < b.r * 0.55 + (d.r ?? 0.3);
+      if (!near) return now.delete(i);
+      if (now.has(i)) return;
+      now.add(i);
+      const light = b.kind === 'cochonnet' ? 1.3 : 1;
+      const slow = Math.min(1.5, Math.max(0.35, 45 / (sp + 15))) * light;
+      if (twigs[i]) {
+        // la boule perd surtout de la vitesse en travers de la brindille : trop lente, elle est retenue
+        const [nx, ny] = [-Math.sin(d.a), Math.cos(d.a)];
+        const vn = b.vx * nx + b.vy * ny;
+        const lost = Math.abs(vn) < 13 * light ? 1.1 : Math.min(0.8, (0.2 + 0.25 * rand()) * slow);
+        b.vx -= lost * vn * nx;
+        b.vy -= lost * vn * ny;
+      } else {
+        // elle glisse du côté opposé au caillou
+        const side = b.vx * (d.y - b.y) - b.vy * (d.x - b.x);
+        turn(b, (side > 0 ? -1 : 1) * (0.06 + 0.24 * rand()) * slow, 1 - Math.min(0.4, (0.05 + 0.13 * rand()) * slow));
+      }
+      bumps.push({ id: b.id, k: d.k, x: d.x, y: d.y, f: frames.length });
+    });
+  };
 
   // roulement de toutes les boules
   const every = Math.round(1 / DT / SAMPLE_HZ);
@@ -171,6 +290,8 @@ export function simulateThrow(terrain, balls, thrown, { angle, power, mode, drif
         b.vx -= (b.vx / sp) * dec;
         b.vy -= (b.vy / sp) * dec;
       }
+      if (rough && sp > 1) turn(b, bell(rough) * WOBBLE[g] * Math.sqrt(sp * DT));
+      if (debris.length && sp > 1) onDebris(b, sp);
       b.x += b.vx * DT;
       b.y += b.vy * DT;
       if (!inBounds(t, b.x, b.y)) kill(b, 'out');
@@ -215,6 +336,7 @@ export function simulateThrow(terrain, balls, thrown, { angle, power, mode, drif
     // obstacles
     for (const b of all) {
       if (!b.alive) continue;
+      if (b.vx === 0 && b.vy === 0) continue;
       for (const o of t.obstacles ?? []) {
         if (o.poly) {
           const inside = inPoly(o.poly, b.x, b.y);
@@ -246,6 +368,7 @@ export function simulateThrow(terrain, balls, thrown, { angle, power, mode, drif
     balls: all.filter((b) => b.alive).map((b) => ({ id: b.id, kind: b.kind, owner: b.owner, x: round(b.x), y: round(b.y) })),
     dead,
     hits: [...new Set(hits)],
+    bumps,
   };
 }
 
@@ -302,11 +425,13 @@ export function createGame({ players, target = 13, terrain = 'tournee', seed = 0
   // la tournée commence sur un terrain tiré au sort
   const shift = terrain === 'tournee' ? seedInt(seed) % order.length : 0;
   const first = seedInt(`${seed}:start`) % 2;
+  const terrains = [...order.slice(shift), ...order.slice(0, shift)];
   return {
     game: 'petanque',
     seed: String(seed),
     target: OPTIONS.target.includes(target) ? target : 13,
-    terrains: [...order.slice(shift), ...order.slice(0, shift)],
+    terrains,
+    debris: scatterDebris(terrainById(terrains[0]), seed, 1),
     mene: 1,
     phase: 'cochonnet',
     starter: first,
@@ -337,7 +462,7 @@ function finishMene(s, events, reason) {
     else [winner, points] = [null, 0];
   }
   if (winner !== null) s.scores[winner] += points;
-  s.lastMene = { mene: s.mene, terrain: terrainFor(s).id, winner, points, reason, balls: s.balls, scores: [...s.scores] };
+  s.lastMene = { mene: s.mene, terrain: terrainFor(s).id, winner, points, reason, balls: s.balls, debris: s.debris, scores: [...s.scores] };
   s.history.push({ mene: s.mene, winner, points });
   events.push({ type: 'meneDone', mene: s.mene, winner, points, reason, scores: [...s.scores] });
   if (s.scores.some((x) => x >= s.target)) {
@@ -354,6 +479,7 @@ function finishMene(s, events, reason) {
   s.phase = 'cochonnet';
   s.left = [BOULES, BOULES];
   s.balls = [];
+  s.debris = scatterDebris(terrainFor(s), s.seed, s.mene);
   events.push({ type: 'newMene', mene: s.mene, starter: s.starter, terrain: terrainFor(s).id });
 }
 
@@ -369,14 +495,15 @@ export function applyAction(state, action, playerId) {
   const s = structuredClone(state);
   const t = terrainFor(s);
   const drift = terrainDrift(s.seed, s.throws);
+  const debris = s.debris ?? []; // parties commencées avant les gravillons : sol nu jusqu'à la mène suivante
   s.throws += 1;
   const events = [];
 
   if (s.phase === 'cochonnet') {
-    const sim = simulateThrow(t, [], { id: 'c', kind: 'cochonnet', owner: null }, { angle, power, mode: 'cochonnet', drift });
+    const sim = simulateThrow(t, [], { id: 'c', kind: 'cochonnet', owner: null }, { angle, power, mode: 'cochonnet', drift, debris });
     const c = sim.balls[0];
     const ok = c && c.y >= COCHONNET_ZONE.y0 && c.y <= COCHONNET_ZONE.y1 && c.x >= t.bounds.x0 + COCHONNET_ZONE.margin && c.x <= t.bounds.x1 - COCHONNET_ZONE.margin;
-    s.lastThrow = { player: me, mode: 'cochonnet', mene: s.mene, terrain: t.id, ids: sim.ids, frames: sim.frames, landing: sim.landing, result: ok ? 'cochonnet' : 'cochonnet-faux', hits: [], dead: sim.dead };
+    s.lastThrow = { player: me, mode: 'cochonnet', mene: s.mene, terrain: t.id, ids: sim.ids, frames: sim.frames, landing: sim.landing, result: ok ? 'cochonnet' : 'cochonnet-faux', hits: [], bumps: sim.bumps, debris, dead: sim.dead };
     if (ok) {
       s.balls = sim.balls;
       s.phase = 'boules';
@@ -388,7 +515,7 @@ export function applyAction(state, action, playerId) {
   const mode = MODES.includes(action.mode) ? action.mode : 'pointer';
   const id = `${me}-${BOULES - s.left[me]}`;
   const before = pointInfo(s);
-  const sim = simulateThrow(t, s.balls, { id, kind: 'boule', owner: me }, { angle, power, mode, drift });
+  const sim = simulateThrow(t, s.balls, { id, kind: 'boule', owner: me }, { angle, power, mode, drift, debris });
   s.left[me] -= 1;
   s.balls = sim.balls;
   const after = pointInfo(s);
@@ -409,7 +536,7 @@ export function applyAction(state, action, playerId) {
   else if (cochonnet && dist(mine, cochonnet) < BOULE_R + COCHONNET_R + 0.35) result = 'biberon';
   else if (after.holder === me && before.holder !== me) result = 'point';
   if (!cochonnet) result = 'cochonnet-mort';
-  s.lastThrow = { player: me, mode, mene: s.mene, terrain: t.id, ids: sim.ids, frames: sim.frames, landing: sim.landing, result, hits: sim.hits, dead: sim.dead, holder: after.holder };
+  s.lastThrow = { player: me, mode, mene: s.mene, terrain: t.id, ids: sim.ids, frames: sim.frames, landing: sim.landing, result, hits: sim.hits, bumps: sim.bumps, debris, dead: sim.dead, holder: after.holder };
   events.push({ type: 'throw', player: me, mode, result, holder: after.holder });
 
   if (!cochonnet) {
@@ -426,9 +553,10 @@ export function applyAction(state, action, playerId) {
   return { state: s, events };
 }
 
-/** Rien de caché à la pétanque. */
+/** Tout est visible, sauf la graine du hasard : elle permettrait de prévoir les lancers. */
 export function viewFor(state, playerId) {
-  return { ...state, me: state.players.findIndex((p) => p.id === playerId), point: pointInfo(state) };
+  const { seed, ...pub } = state;
+  return { ...pub, me: state.players.findIndex((p) => p.id === playerId), point: pointInfo(state) };
 }
 
 export { terrainFor };

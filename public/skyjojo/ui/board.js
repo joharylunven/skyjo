@@ -1,9 +1,10 @@
 // Plateau de jeu : rendu complet à chaque mise à jour, à partir de la vue filtrée.
 
-import { countVisible, scorePlayer } from '../engine/index.js';
+import { countVisible, scorePlayer, ranking } from '../engine/index.js';
 import { h } from './dom.js';
 import { cardEl } from './cards.js';
 import { formatLog } from './format.js';
+import { joinNames } from '../../shared/lobby.js';
 
 const AVATARS = ['🐧', '🐱', '🦊', '🐻'];
 
@@ -37,13 +38,15 @@ function statusText(view, picking, online) {
   if (picking) return picking.def.picks[picking.picks.length]?.prompt ?? '…';
   if (view.phase === 'setup') {
     const left = view.rules.setupReveals - countVisible(view.players[me].grid);
-    return left > 0 ? `Retournez ${left} carte${left > 1 ? 's' : ''}` : 'En attente de l’adversaire…';
+    if (left > 0) return `Retournez ${left} carte${left > 1 ? 's' : ''}`;
+    if (view.players.length === 2) return 'En attente de l’adversaire…';
+    return `En attente de ${joinNames(view.players.filter((p) => countVisible(p.grid) < view.rules.setupReveals).map((p) => p.name))}…`;
   }
   if (view.phase !== 'play') return '';
   const last = view.finisher !== null && view.finisher !== view.turn ? 'Dernier tour · ' : '';
   if (view.turn !== me) {
-    const away = online && !online.includes(view.players[view.turn]?.id);
-    return away ? `${last}${turnName} jouera à son retour` : `${last}${turnName} joue…`;
+    const gone = online && !online.includes(view.players[view.turn]?.id);
+    return gone ? `${last}${turnName} jouera à son retour` : `${last}${turnName} joue…`;
   }
   switch (view.step) {
     case 'draw':
@@ -59,6 +62,7 @@ function statusText(view, picking, online) {
 
 function playerHead(view, p, profile, online) {
   const pl = view.players[p];
+  const trio = view.players.length > 2;
   const visible = scorePlayer(view, p, { visibleOnly: true });
   const here = p === view.me || online?.includes(pl.id);
   return h(
@@ -67,8 +71,8 @@ function playerHead(view, p, profile, online) {
     h('span.avatar', {}, profile?.avatar ?? AVATARS[p % AVATARS.length], p !== view.me ? h('span.presence', { class: here ? 'on' : '', title: here ? 'En ligne' : 'Hors ligne' }) : null),
     h('span.pname', {}, pl.name, p === view.me ? h('span.you', {}, ' (vous)') : null),
     h('span.pscore', { title: 'Points visibles cette manche' }, visible),
-    pl.total || view.round > 1 ? h('span.ptotal', { title: 'Total de la partie' }, `Σ ${pl.total}`) : null,
-    view.finisher === p ? h('span.badge', {}, 'a fini') : null,
+    trio || pl.total || view.round > 1 ? h('span.ptotal', { title: 'Total de la partie' }, `Σ ${pl.total}`) : null,
+    view.finisher === p ? h('span.badge', { title: 'A tout retourné' }, trio && p !== view.me ? '🏁' : 'a fini') : null,
   );
 }
 
@@ -99,15 +103,17 @@ export function scoreTable(view) {
 
 export function boardScreen({ view, session, cfg, ui, act, setUi, onHome, onAbandon, onRematch, onRules }) {
   const me = view.me;
-  const opp = view.players.map((_, i) => i).find((i) => i !== me);
+  // les adversaires dans l'ordre du tour, à partir du joueur suivant
+  const opps = view.players.map((_, k) => (me + 1 + k) % view.players.length).slice(0, -1);
+  const trio = opps.length > 1;
   const { cols, setupReveals } = view.rules;
   const myTurn = view.phase === 'play' && view.turn === me;
   const picking = ui.picking;
   const summary = session.summary;
   const busy = ui.pending || session.status !== 'open' || summary?.status !== 'active';
   const profileOf = (p) => summary?.players?.find((x) => x?.id === view.players[p].id);
-  // dernier coup visible de l'adversaire dans la manche en cours
-  const lastOpp = [...view.log].reverse().find((e) => e.round === view.round && e.p !== me && Number.isInteger(e.idx));
+  // dernier coup visible de chaque adversaire dans la manche en cours
+  const lastMoves = opps.map((o) => [...view.log].reverse().find((e) => e.round === view.round && e.p === o && Number.isInteger(e.idx))).filter(Boolean);
   const pickStep = picking ? picking.def.picks[picking.picks.length] : null;
   const decorators = view.addons.map((id) => cfg.modules[id]?.ui?.decorate).filter(Boolean);
 
@@ -158,7 +164,7 @@ export function boardScreen({ view, session, cfg, ui, act, setUi, onHome, onAban
       g.map((slot, index) => {
         const onClick = slotHandler(owner, index, slot);
         const picked = picking?.picks.some((p) => p.owner === owner && p.index === index);
-        const last = lastOpp && lastOpp.p === owner && lastOpp.idx === index;
+        const last = lastMoves.some((e) => e.p === owner && e.idx === index);
         return cardEl(slot, {
           class: `${onClick ? 'tap' : ''} ${picked ? 'picked' : ''} ${last ? 'last' : ''}`,
           badge: badgeFor(owner, index, slot),
@@ -189,7 +195,7 @@ export function boardScreen({ view, session, cfg, ui, act, setUi, onHome, onAban
         : null,
   );
 
-  const discardClick = canDraw && view.discardTop ? () => act({ type: 'takeDiscard' }) : canDiscardDrawn ? () => act({ type: 'discardDrawn' }) : null;
+  const discardClick = canDraw && view.discardTop && view.players[me].grid.some(Boolean) ? () => act({ type: 'takeDiscard' }) : canDiscardDrawn ? () => act({ type: 'discardDrawn' }) : null;
   const discardPile = h(
     'div.pile.discard',
     { title: `Défausse : ${view.discardCount} cartes` },
@@ -219,7 +225,7 @@ export function boardScreen({ view, session, cfg, ui, act, setUi, onHome, onAban
 
   const screen = h(
     'main.screen.game',
-    { class: picking ? 'picking' : '' },
+    { class: `${picking ? 'picking' : ''} ${trio ? 'trio' : ''}` },
     h(
       'header.topbar',
       {},
@@ -232,7 +238,7 @@ export function boardScreen({ view, session, cfg, ui, act, setUi, onHome, onAban
         iconButton('menu', 'Menu', () => setUi({ showMenu: true })),
       ),
     ),
-    opp !== undefined ? side(opp, 'opp') : h('section'),
+    trio ? h('div.opps', {}, opps.map((o) => side(o, 'opp'))) : side(opps[0], 'opp'),
     center,
     side(me, 'mine'),
   );
@@ -270,6 +276,17 @@ function sheet(title, content, onClose) {
   );
 }
 
+/** Classement final à 3 : les ex æquo partagent la même médaille. */
+function podium(view) {
+  return h(
+    'ol.podium',
+    {},
+    ranking(view.players).map(({ p, rank, total }) =>
+      h('li', { class: p === view.me ? 'me' : '' }, h('span.medal', { 'aria-label': `${rank}e` }, ['🥇', '🥈', '🥉'][rank - 1]), h('span', {}, view.players[p].name), h('strong', {}, total)),
+    ),
+  );
+}
+
 function roundOverlay({ view, session, act, busy, onRematch, onHome, setUi }) {
   const res = view.lastRound;
   const summary = session.summary;
@@ -282,7 +299,9 @@ function roundOverlay({ view, session, act, busy, onRematch, onHome, setUi }) {
     ? `Partie abandonnée${quitter ? ` par ${quitter}` : ''}`
     : over
       ? winners.length > 1
-        ? 'Égalité !'
+        ? view.players.length > 2
+          ? `Égalité : ${joinNames(winners.map((p) => p.name))} !`
+          : 'Égalité !'
         : iWin
           ? 'Vous avez gagné ! 🎉'
           : `${winners[0].name} gagne`
@@ -297,6 +316,7 @@ function roundOverlay({ view, session, act, busy, onRematch, onHome, setUi }) {
       {},
       h('h2', {}, title),
       notes.map((n) => h('p.note', {}, n)),
+      view.phase === 'gameOver' && view.players.length > 2 ? podium(view) : null,
       view.players[0].rounds.length ? scoreTable(view) : null,
       over
         ? h('button.primary.big', { onClick: onRematch }, 'Revanche')

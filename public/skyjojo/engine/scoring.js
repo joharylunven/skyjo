@@ -32,3 +32,10 @@ export function scorePlayer(stateLike, player, { visibleOnly = false } = {}) {
   });
   return total;
 }
+
+/** Classement au total, du plus petit au plus grand ; les ex æquo partagent le même rang (1, 1, 3). */
+export function ranking(players) {
+  return players
+    .map((pl, p) => ({ p, id: pl.id, total: pl.total, rank: 1 + players.filter((x) => x.total < pl.total).length }))
+    .sort((a, b) => a.total - b.total || a.p - b.p);
+}

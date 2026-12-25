@@ -2,7 +2,7 @@
 // du serveur). Réseau d'abord pour toujours avoir la dernière version, cache en secours.
 // L'API et le WebSocket ne passent jamais par le cache.
 
-const VERSION = 'arcade-v10';
+const VERSION = 'arcade-v12';
 
 const PRECACHE = [
   '/',
@@ -11,6 +11,11 @@ const PRECACHE = [
   '/bataille/index.html',
   '/bataille/main.js',
   '/bataille/style.css',
+  '/chavanames/engine.js',
+  '/chavanames/index.html',
+  '/chavanames/main.js',
+  '/chavanames/style.css',
+  '/chavanames/words.js',
   '/hub.css',
   '/hub.js',
   '/icons/apple-touch-icon.png',
@@ -34,9 +39,11 @@ const PRECACHE = [
   '/petanque/render.js',
   '/petanque/style.css',
   '/petanque/terrains.js',
+  '/shared/aim.js',
   '/shared/api.js',
   '/shared/base.css',
   '/shared/dom.js',
+  '/shared/lobby.js',
   '/skyjojo/addons/coup-oeil.js',
   '/skyjojo/addons/double.js',
   '/skyjojo/addons/etoile.js',

@@ -362,3 +362,57 @@ ul.rules {
   flex-direction: column;
   gap: 14px;
 }
+
+/* ------------------------------------------------------------ salon d'attente (jeux à 3) */
+
+.lobby {
+  min-height: 100dvh;
+  justify-content: center;
+}
+.lobby-title {
+  text-align: center;
+}
+.lobby-title h1 {
+  margin: 0;
+}
+.lobby-title .tagline {
+  margin: 4px 0 0;
+  color: var(--ink-dim);
+}
+.lobby-emoji {
+  font-size: 3rem;
+}
+.lobby-seats {
+  display: flex;
+  gap: 10px;
+}
+.lobby-seat {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.lobby-seat.free {
+  border-style: dashed;
+  background: transparent;
+  color: var(--ink-dim);
+}
+.lobby-seat small {
+  color: var(--ink-dim);
+}
+.lobby-avatar {
+  font-size: 2rem;
+  line-height: 1.2;
+}
+.lobby-note {
+  margin: 0;
+  text-align: center;
+}

@@ -5,12 +5,13 @@ import { api, session as auth, Live, registerServiceWorker } from '../../shared/
 import { loadConfig } from './config.js';
 import { initCards } from './cards.js';
 import { h, clear, toast } from './dom.js';
+import { lobbyScreen, homeUrl, opponentNames, rematchBody } from '../../shared/lobby.js';
 import { rulesDialog } from './screens.js';
 import { boardScreen, animate, addonActions } from './board.js';
 
 const root = document.getElementById('app');
 const matchId = new URLSearchParams(location.search).get('match');
-const goHome = () => (location.href = '/');
+const goHome = () => (location.href = homeUrl(matchId));
 
 const app = {
   cfg: null,
@@ -54,8 +55,8 @@ async function boot() {
       app.session.view = msg.view;
       app.session.summary = msg.summary;
       app.ui.pending = false;
-      if (!['roundOver', 'gameOver'].includes(msg.view.phase)) app.ui.peekBoard = false;
-      document.title = `Skyjojo · ${msg.summary.opponent?.name ?? ''}`;
+      if (!['roundOver', 'gameOver'].includes(msg.view?.phase)) app.ui.peekBoard = false;
+      document.title = `Skyjojo · ${opponentNames(msg.summary)}`;
       render(msg.events);
     } else if (msg.t === 'presence' && msg.match === matchId) {
       app.session.online = msg.online;
@@ -90,7 +91,7 @@ function setUi(patch) {
 async function rematch() {
   const s = app.session.summary;
   try {
-    const m = await api('/api/matches', { method: 'POST', body: { game: s.game, opponent: s.opponent.id, options: s.options } });
+    const m = await api('/api/matches', { method: 'POST', body: rematchBody(s) });
     location.href = `${m.path}?match=${m.id}`;
   } catch (e) {
     toast(e.message, 'error');
@@ -123,6 +124,12 @@ function hasTarget(view, def) {
 function render(events = null) {
   const { cfg, session } = app;
   const view = session.view;
+  if (!view && session.summary) {
+    const waiting = session.summary.status === 'lobby';
+    if (!waiting) return fatal('Ce salon a été annulé.');
+    clear(root).append(banner() ?? '', lobbyScreen({ summary: session.summary, meId: app.live.me?.id, onHome: goHome }));
+    return;
+  }
   if (!view) {
     clear(root).append(banner() ?? '', h('div.splash', {}, 'Connexion à la partie…'));
     return;
@@ -149,7 +156,7 @@ function render(events = null) {
       onRules: () => setUi({ showRules: true, showMenu: false }),
     }),
   ];
-  if (app.ui.showRules) nodes.push(rulesDialog({ cfg, onClose: () => setUi({ showRules: false }) }));
+  if (app.ui.showRules) nodes.push(rulesDialog({ cfg, view, onClose: () => setUi({ showRules: false }) }));
   clear(root).append(...nodes.filter(Boolean));
   if (events?.length) animate(root, events, view.me);
 }

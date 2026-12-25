@@ -1,3 +1,5 @@
+// RETIRÉ des nouvelles parties (config/addons.json › retired) : garder un 0 vaut toujours mieux que le
+// jouer. Module conservé pour finir les parties commencées avec.
 // Add-on « Espion » : piochée, la carte peut être jouée pour retourner une carte cachée au choix.
 
 export default {
@@ -30,7 +32,9 @@ export default {
         state.drawn = null;
         ctx.emit({ type: 'spy:play', player: ctx.player, target: action.target, index: action.index });
         ctx.flip(action.target, action.index);
-        ctx.log({ t: 'spy:play', p: ctx.player, target: action.target, card: state.players[action.target].grid[action.index].card });
+        const { card } = state.players[action.target].grid[action.index];
+        ctx.checkColumns(action.target); // la carte révélée peut compléter une colonne
+        ctx.log({ t: 'spy:play', p: ctx.player, target: action.target, card });
       },
     },
   },

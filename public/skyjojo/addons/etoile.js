@@ -4,7 +4,7 @@ export default {
   id: 'etoile',
   name: 'Étoile ★',
   description:
-    'Ajoute des Étoiles. Une Étoile visible remplace n’importe quel nombre pour compléter une colonne. Si elle est encore dans votre grille à la fin de la manche, elle coûte 20 points.',
+    'Visible, elle remplace n’importe quelle carte pour compléter une colonne. Si elle est encore dans votre grille à la fin de la manche, elle coûte 20 points.',
 
   modifyDeck(deck, ctx) {
     const count = ctx.options.count ?? 2;
